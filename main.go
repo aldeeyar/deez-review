@@ -1,0 +1,395 @@
+// Command deez-review reviews git branches with a Claude Code agent and
+// lets you ask follow-up questions about each review.
+//
+//	deez-review                               open the TUI
+//	deez-review [-m model] <branch> [base]    review a branch, print the report
+//	deez-review ask <id> <question>           ask about a saved review
+//	deez-review doctor                        check the environment
+//	deez-review version                       print the version
+//	deez-review worker <id>                   internal: run a review in the background
+//
+// Global flag: -lang en|ru overrides the language from the config.
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"runtime/debug"
+	"slices"
+	"strings"
+	"syscall"
+
+	"golang.org/x/term"
+
+	"github.com/aldeeyar/deez-review/internal/agent"
+	"github.com/aldeeyar/deez-review/internal/claude"
+	"github.com/aldeeyar/deez-review/internal/config"
+	"github.com/aldeeyar/deez-review/internal/i18n"
+	"github.com/aldeeyar/deez-review/internal/runner"
+	"github.com/aldeeyar/deez-review/internal/setup"
+	"github.com/aldeeyar/deez-review/internal/store"
+	"github.com/aldeeyar/deez-review/internal/tui"
+)
+
+// version is set at release builds with -ldflags "-X main.version=...".
+var version = ""
+
+const usage = `usage:
+  deez-review                              open the TUI
+  deez-review [-m model] <branch> [base]   review a branch and print the report
+  deez-review ask <id> <question>          ask a follow-up question about a saved review
+  deez-review doctor                       check the environment and create the config
+  deez-review version                      print the version
+
+flags:
+  -m, --model   opus, sonnet, haiku, fable or a full model name
+                (default: "model" in the config, else the agent's model)
+  --lang        en or ru (default: "language" in the config)
+
+config: %s`
+
+func main() {
+	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
+		fmt.Fprintln(os.Stderr, "deez-review:", err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string, stdout, stderr io.Writer) error {
+	lang, args, err := extractLang(args)
+	if err != nil {
+		return err
+	}
+	env, err := setup.DefaultEnv()
+	if err != nil {
+		return err
+	}
+	env.Language = lang
+
+	sub := ""
+	if len(args) > 0 {
+		sub = args[0]
+	}
+	switch sub {
+	case "version", "--version":
+		fmt.Fprintln(stdout, buildVersion())
+		return nil
+	case "-h", "--help", "help":
+		fmt.Fprintf(stderr, usage+"\n", env.ConfigPath)
+		return nil
+	case "doctor":
+		_, ok := doctor(env, stdout, false)
+		if !ok {
+			return errors.New("environment check failed")
+		}
+		return nil
+	}
+
+	// First-run output goes to stderr so `deez-review x > report.md`
+	// keeps a clean report.
+	cfg, firstRun, err := loadConfig(env, stderr, sub == "worker")
+	if err != nil {
+		return err
+	}
+	if firstRun && sub == "" {
+		waitForEnter(i18n.For(cfg.Language), stderr) // the TUI would hide the setup output
+	}
+	if lang != "" {
+		cfg.Language = lang
+	}
+	s := i18n.For(cfg.Language)
+	r := newRunner(cfg, env, s)
+
+	switch sub {
+	case "":
+		exe, err := os.Executable()
+		if err != nil {
+			return fmt.Errorf("locate own binary: %w", err)
+		}
+		cwd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		return translate(s, tui.Run(r, s, exe, cwd, cfg.Model))
+
+	case "worker":
+		if len(args) != 2 {
+			return errors.New("usage: deez-review worker <id>")
+		}
+		// Deleting a running review in the TUI sends SIGTERM.
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		_, err := r.Run(ctx, args[1])
+		return err
+
+	case "ask":
+		if len(args) != 3 {
+			return errors.New("usage: deez-review ask <id> <question>")
+		}
+		answer, err := r.Ask(context.Background(), args[1], args[2])
+		if err != nil {
+			return translate(s, err)
+		}
+		fmt.Fprintln(stdout, answer)
+		return nil
+
+	default:
+		model, pos, err := parseReviewArgs(args)
+		if err != nil {
+			fmt.Fprintf(stderr, usage+"\n", env.ConfigPath)
+			return err
+		}
+		if model == "" {
+			model = cfg.Model
+		}
+		return translate(s, runForeground(r, s, model, pos, stdout, stderr))
+	}
+}
+
+// loadConfig runs the first-run setup when there is no config yet, and
+// otherwise only checks that claude is installed.
+func loadConfig(env setup.Env, out io.Writer, quiet bool) (cfg config.Config, firstRun bool, err error) {
+	cfg, exists, err := config.Load(env.ConfigPath)
+	if err != nil {
+		return cfg, false, err
+	}
+	if env.Language != "" {
+		cfg.Language = env.Language
+	}
+	if !exists && !quiet {
+		cfg, ok := doctor(env, out, true)
+		if !ok {
+			return cfg, true, errors.New("environment check failed")
+		}
+		return cfg, true, nil
+	}
+	if err := setup.ClaudeAvailable(env); err != nil {
+		s := i18n.For(cfg.Language)
+		return cfg, false, fmt.Errorf("%s (%s)", s.ClaudeMissing, s.ClaudeMissingRunHint)
+	}
+	return cfg, false, nil
+}
+
+// waitForEnter pauses before the TUI takes over the screen, if a person is
+// at the terminal.
+func waitForEnter(s *i18n.Strings, out io.Writer) {
+	if !term.IsTerminal(int(os.Stdin.Fd())) {
+		return
+	}
+	fmt.Fprint(out, s.PressEnter)
+	_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
+}
+
+func newRunner(cfg config.Config, env setup.Env, s *i18n.Strings) *runner.Runner {
+	r := &runner.Runner{
+		Store:          store.New(env.DataDir),
+		Claude:         claude.New(),
+		ReportLanguage: s.ReportLanguage,
+		Agent:          cfg.Agent,
+	}
+	if cfg.Agent != "" {
+		r.CheckAgent = func(repo string) error {
+			if agent.Exists(cfg.Agent, env.Home, repo) {
+				return nil
+			}
+			return fmt.Errorf(s.AgentMissingRunErrF, cfg.Agent, repo, env.ConfigPath)
+		}
+	}
+	return r
+}
+
+// doctor prints the environment checks and returns the resulting config.
+func doctor(env setup.Env, out io.Writer, firstRun bool) (config.Config, bool) {
+	cfg, checks, ok := setup.Doctor(env)
+	lang := cfg.Language
+	if env.Language != "" {
+		lang = env.Language
+	}
+	s := i18n.For(lang)
+	if firstRun {
+		fmt.Fprintln(out, s.DoctorFirstRun)
+	}
+	for _, c := range checks {
+		mark := "✓"
+		switch c.Status {
+		case setup.Warn:
+			mark = "!"
+		case setup.Fail:
+			mark = "✗"
+		}
+		fmt.Fprintf(out, "  %s %s\n", mark, checkText(s, c))
+	}
+	if ok {
+		fmt.Fprintln(out, s.DoctorOK)
+	} else {
+		fmt.Fprintln(out, s.DoctorFailed)
+	}
+	if firstRun {
+		fmt.Fprintln(out)
+	}
+	return cfg, ok
+}
+
+func checkText(s *i18n.Strings, c setup.Check) string {
+	switch c.ID {
+	case setup.CheckClaude:
+		if c.Status == setup.OK {
+			return fmt.Sprintf(s.ClaudeOKF, c.Arg)
+		}
+		if c.Arg != "" {
+			return s.ClaudeMissing + " (" + c.Arg + ")"
+		}
+		return s.ClaudeMissing
+	case setup.CheckGit:
+		if c.Status == setup.OK {
+			return s.GitOK
+		}
+		return s.GitMissing
+	case setup.CheckDirs:
+		if c.Status == setup.OK {
+			return fmt.Sprintf(s.DirsOKF, c.Arg, c.Arg2)
+		}
+		return fmt.Sprintf(s.DirsErrF, c.Arg)
+	case setup.CheckMigrate:
+		if c.Status == setup.OK {
+			return fmt.Sprintf(s.MigratedF, c.Arg, c.Arg2)
+		}
+		return fmt.Sprintf(s.MigrateSkippedF, c.Arg)
+	case setup.CheckConfig:
+		switch {
+		case c.Status != setup.OK:
+			return fmt.Sprintf(s.ConfigErrF, c.Arg)
+		case c.Created:
+			return fmt.Sprintf(s.ConfigCreatedF, c.Arg)
+		default:
+			return fmt.Sprintf(s.ConfigExistsF, c.Arg)
+		}
+	case setup.CheckAgent:
+		switch {
+		case c.Detected:
+			return fmt.Sprintf(s.AgentDetectedF, c.Arg)
+		case c.Status != setup.OK:
+			return fmt.Sprintf(s.AgentMissingF, c.Arg)
+		case c.Arg == "":
+			return s.AgentBuiltin
+		default:
+			return fmt.Sprintf(s.AgentOKF, c.Arg)
+		}
+	case setup.CheckPath:
+		return fmt.Sprintf(s.PathWarnF, c.Arg)
+	}
+	return string(c.ID)
+}
+
+func runForeground(r *runner.Runner, s *i18n.Strings, model string, args []string, stdout, stderr io.Writer) error {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	base := ""
+	if len(args) == 2 {
+		base = args[1]
+	}
+	m, err := r.Create(runner.NewReview{Repo: cwd, Branch: args[0], Base: base, Model: model})
+	if err != nil {
+		return err
+	}
+	modelName := m.Model
+	if modelName == "" {
+		modelName = s.ModelFromAgent
+	}
+	fmt.Fprintf(stderr, s.CLIStartingF, m.Branch, m.Base, modelName, m.ID)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	if _, err := r.Run(ctx, m.ID); err != nil {
+		return err
+	}
+	report, err := r.Store.Report(m.ID)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(stdout, report)
+	return nil
+}
+
+func translate(s *i18n.Strings, err error) error {
+	if err == nil {
+		return nil
+	}
+	return errors.New(s.Error(err))
+}
+
+// extractLang pulls --lang/-lang (anywhere) out of args.
+func extractLang(args []string) (string, []string, error) {
+	var lang string
+	rest := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-lang" || a == "--lang":
+			if i+1 >= len(args) {
+				return "", nil, fmt.Errorf("%s needs a value (%s)", a, strings.Join(config.Languages, ", "))
+			}
+			i++
+			lang = args[i]
+		case strings.HasPrefix(a, "-lang=") || strings.HasPrefix(a, "--lang="):
+			_, lang, _ = strings.Cut(a, "=")
+		default:
+			rest = append(rest, a)
+			continue
+		}
+		if !slices.Contains(config.Languages, lang) {
+			return "", nil, fmt.Errorf("language %q is not supported (use %s)", lang, strings.Join(config.Languages, ", "))
+		}
+	}
+	return lang, rest, nil
+}
+
+// parseReviewArgs pulls -m/--model (before or after the branch) out of args
+// and returns the model and the positional arguments: branch [base].
+func parseReviewArgs(args []string) (model string, pos []string, err error) {
+	seen := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-m" || a == "-model" || a == "--model":
+			if i+1 >= len(args) {
+				return "", nil, fmt.Errorf("%s needs a model name", a)
+			}
+			i++
+			model, seen = args[i], true
+		case strings.HasPrefix(a, "-m=") || strings.HasPrefix(a, "-model=") || strings.HasPrefix(a, "--model="):
+			_, model, _ = strings.Cut(a, "=")
+			seen = true
+		case strings.HasPrefix(a, "-"):
+			return "", nil, fmt.Errorf("unknown flag %s", a)
+		default:
+			pos = append(pos, a)
+		}
+	}
+	if len(pos) == 0 || len(pos) > 2 {
+		return "", nil, errors.New("need <branch> [base]")
+	}
+	if seen && strings.TrimSpace(model) == "" {
+		return "", nil, errors.New("empty model name")
+	}
+	return model, pos, nil
+}
+
+// buildVersion prefers the release version, then the module version
+// recorded by `go install ...@vX`, then "dev".
+func buildVersion() string {
+	if version != "" {
+		return version
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
+		return bi.Main.Version
+	}
+	return "dev"
+}

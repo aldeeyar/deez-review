@@ -1,0 +1,251 @@
+// Package tui is the interactive front end: a list of reviews, a form to
+// start one and a review screen with a follow-up chat.
+package tui
+
+import (
+	"context"
+	"time"
+
+	"github.com/charmbracelet/bubbles/spinner"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+
+	"github.com/aldeeyar/deez-review/internal/gitx"
+	"github.com/aldeeyar/deez-review/internal/i18n"
+	"github.com/aldeeyar/deez-review/internal/runner"
+	"github.com/aldeeyar/deez-review/internal/store"
+)
+
+const refreshEvery = 2 * time.Second
+
+type screen int
+
+const (
+	screenList screen = iota
+	screenForm
+	screenDetail
+)
+
+// Model is the root Bubble Tea model.
+type Model struct {
+	run          *runner.Runner
+	s            *i18n.Strings
+	defaultModel string // from the config; used when there is no previous review
+	exe          string // path to this binary, used to start workers
+	curRepo      string // git toplevel of the cwd, "" if not in a repo
+	glamourStyle string
+
+	width, height int
+	screen        screen
+	spin          spinner.Model
+	asking        map[string]bool // review ID -> question in flight
+	quitPending   bool            // asked to confirm quitting while answers are pending
+
+	list   listState
+	form   formState
+	detail detailState
+}
+
+// Run starts the TUI.
+func Run(r *runner.Runner, s *i18n.Strings, exe, cwd, defaultModel string) error {
+	style := "light"
+	if lipgloss.HasDarkBackground() {
+		style = "dark"
+	}
+	curRepo, _ := gitx.Toplevel(cwd)
+
+	sp := spinner.New()
+	sp.Spinner = spinner.Dot
+	sp.Style = styleRunning
+
+	m := &Model{
+		run:          r,
+		s:            s,
+		defaultModel: defaultModel,
+		exe:          exe,
+		curRepo:      curRepo,
+		glamourStyle: style,
+		spin:         sp,
+		asking:       map[string]bool{},
+	}
+	_, err := tea.NewProgram(m, tea.WithAltScreen()).Run()
+	return err
+}
+
+type (
+	tickMsg time.Time
+	listMsg struct {
+		reviews []*store.Meta
+		err     error
+	}
+	createdMsg struct {
+		meta *store.Meta
+		err  error
+	}
+	answerMsg struct {
+		id  string
+		err error
+	}
+)
+
+func tick() tea.Cmd {
+	return tea.Tick(refreshEvery, func(t time.Time) tea.Msg { return tickMsg(t) })
+}
+
+func (m *Model) loadList() tea.Cmd {
+	return func() tea.Msg {
+		reviews, err := m.run.Store.List()
+		return listMsg{reviews: reviews, err: err}
+	}
+}
+
+func (m *Model) ask(id, question string) tea.Cmd {
+	m.asking[id] = true
+	return func() tea.Msg {
+		_, err := m.run.Ask(context.Background(), id, question)
+		return answerMsg{id: id, err: err}
+	}
+}
+
+// Init implements tea.Model.
+func (m *Model) Init() tea.Cmd {
+	return tea.Batch(m.loadList(), tick(), m.spin.Tick)
+}
+
+// Update implements tea.Model.
+func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width, m.height = msg.Width, msg.Height
+		// Only the open screen's widgets exist; zero-value ones panic on resize.
+		switch m.screen {
+		case screenForm:
+			m.form.resize(m.width)
+		case screenDetail:
+			m.detail.resize(m)
+		}
+		return m, nil
+
+	case tea.KeyMsg:
+		if m.quitPending {
+			if m.s.IsYes(msg.String()) || msg.String() == "ctrl+c" {
+				return m, m.quit() // quitPending still set: quits for real
+			}
+			m.quitPending = false
+			return m, nil
+		}
+		if msg.String() == "ctrl+c" {
+			return m, m.quit()
+		}
+
+	case spinner.TickMsg:
+		var cmd tea.Cmd
+		m.spin, cmd = m.spin.Update(msg)
+		return m, cmd
+
+	case tickMsg:
+		var cmd tea.Cmd
+		switch m.screen {
+		case screenList:
+			cmd = m.loadList()
+		case screenDetail:
+			m.detail.refresh(m)
+		}
+		return m, tea.Batch(cmd, tick())
+
+	case listMsg:
+		m.list.set(msg.reviews, msg.err, m.s.ListReadErrF)
+		return m, nil
+
+	case answerMsg:
+		delete(m.asking, msg.id)
+		if m.screen == screenDetail && m.detail.meta != nil && m.detail.meta.ID == msg.id {
+			m.detail.err = ""
+			if msg.err != nil {
+				m.detail.err = m.s.Error(msg.err)
+			}
+			m.detail.refresh(m)
+			m.detail.vp.GotoBottom()
+		}
+		return m, nil
+
+	case createdMsg:
+		m.form.busy = false
+		if msg.meta == nil {
+			m.form.err = m.s.Error(msg.err)
+			return m, nil
+		}
+		m.openDetail(msg.meta.ID)
+		if msg.err != nil {
+			m.detail.err = m.s.Error(msg.err)
+		}
+		return m, nil
+	}
+
+	switch m.screen {
+	case screenForm:
+		return m, m.updateForm(msg)
+	case screenDetail:
+		return m, m.updateDetail(msg)
+	default:
+		return m, m.updateList(msg)
+	}
+}
+
+// View implements tea.Model.
+func (m *Model) View() string {
+	if m.width == 0 {
+		return ""
+	}
+	if m.quitPending {
+		return styleRunning.Render(m.s.QuitPending) + "\n\n" + m.s.QuitConfirm
+	}
+	switch m.screen {
+	case screenForm:
+		return m.viewForm()
+	case screenDetail:
+		return m.viewDetail()
+	default:
+		return m.viewList()
+	}
+}
+
+// quit exits, first asking for confirmation if a question is in flight:
+// its answer would be lost because claude runs inside this process.
+func (m *Model) quit() tea.Cmd {
+	if len(m.asking) == 0 {
+		return tea.Quit
+	}
+	if !m.quitPending {
+		m.quitPending = true
+		return nil
+	}
+	for id := range m.asking {
+		_ = m.run.Store.AppendChat(id, store.ChatEntry{Role: store.RoleError, Text: m.s.AnswerInterrupted})
+	}
+	return tea.Quit
+}
+
+func (m *Model) openList() tea.Cmd {
+	m.screen = screenList
+	return m.loadList()
+}
+
+func (m *Model) openForm() tea.Cmd {
+	m.screen = screenForm
+	// The configured model wins; without one, repeat the last review's.
+	model := m.defaultModel
+	if model == "" && len(m.list.items) > 0 {
+		model = m.list.items[0].Model // list is newest first
+	}
+	m.form = newForm(m.s, m.curRepo, model)
+	m.form.resize(m.width)
+	return m.form.focusCmd()
+}
+
+func (m *Model) openDetail(id string) {
+	m.screen = screenDetail
+	m.detail = newDetail(m.s, id)
+	m.detail.resize(m)
+	m.detail.refresh(m)
+}

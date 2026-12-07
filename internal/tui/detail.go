@@ -1,0 +1,234 @@
+package tui
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/charmbracelet/bubbles/textarea"
+	"github.com/charmbracelet/bubbles/viewport"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/glamour"
+
+	"github.com/aldeeyar/deez-review/internal/i18n"
+	"github.com/aldeeyar/deez-review/internal/store"
+)
+
+const inputHeight = 3
+
+type detailState struct {
+	id         string
+	meta       *store.Meta
+	report     string
+	chat       []store.ChatEntry
+	vp         viewport.Model
+	input      textarea.Model
+	focusInput bool
+	err        string
+
+	renderKey string // what the viewport content was rendered from
+}
+
+func newDetail(s *i18n.Strings, id string) detailState {
+	ta := textarea.New()
+	ta.Placeholder = s.AskPlaceholder
+	ta.ShowLineNumbers = false
+	ta.Prompt = ""
+	ta.CharLimit = 0
+	ta.SetHeight(inputHeight)
+	ta.KeyMap.InsertNewline.SetKeys("alt+enter", "ctrl+j")
+
+	return detailState{id: id, vp: viewport.New(0, 0), input: ta}
+}
+
+func (d *detailState) canAsk() bool {
+	return d.meta != nil && d.meta.Status == store.StatusDone
+}
+
+func (d *detailState) resize(m *Model) {
+	if m.width == 0 {
+		return
+	}
+	// header 2 lines, status line 1, help 1, input box when available.
+	h := m.height - 4
+	if d.canAsk() {
+		h -= inputHeight + 2
+	}
+	d.vp.Width = m.width
+	d.vp.Height = max(h, 3)
+	d.input.SetWidth(max(m.width-2, 10))
+	d.renderKey = "" // force re-render at the new width
+}
+
+// refresh reloads the review from disk and re-renders if anything changed.
+func (d *detailState) refresh(m *Model) {
+	meta, err := m.run.Store.Load(d.id)
+	if err != nil {
+		d.err = m.s.Error(err)
+		return
+	}
+	wasAsk := d.canAsk()
+	d.meta = meta
+	if d.canAsk() != wasAsk {
+		d.resize(m)
+		if d.canAsk() {
+			d.focusInput = true
+			d.input.Focus()
+		}
+	}
+	if d.report, err = m.run.Store.Report(d.id); err != nil {
+		d.err = err.Error()
+	}
+	if d.chat, err = m.run.Store.Chat(d.id); err != nil {
+		d.err = err.Error()
+	}
+
+	key := fmt.Sprintf("%s|%d|%d|%d|%t", meta.Status, len(d.report), len(d.chat), d.vp.Width, m.asking[d.id])
+	if key == d.renderKey {
+		return
+	}
+	atBottom := d.vp.AtBottom() || d.renderKey == ""
+	d.renderKey = key
+	d.vp.SetContent(d.render(m))
+	if atBottom && len(d.chat) > 0 {
+		d.vp.GotoBottom()
+	}
+}
+
+func (d *detailState) render(m *Model) string {
+	var md strings.Builder
+	s := m.s
+	meta := d.meta
+	if meta.Description != "" {
+		md.WriteString("## " + s.TaskHeading + "\n\n" + meta.Description + "\n\n---\n\n")
+	}
+	switch meta.Status {
+	case store.StatusRunning:
+		md.WriteString(s.ReviewRunning + "\n")
+	case store.StatusFailed:
+		md.WriteString(s.ReviewFailed + "\n\n```\n" + meta.Error + "\n```\n")
+	}
+	if d.report != "" {
+		md.WriteString(d.report + "\n")
+	}
+	if len(d.chat) > 0 {
+		md.WriteString("\n---\n\n## " + s.QuestionsHeading + "\n\n")
+	}
+	for _, e := range d.chat {
+		switch e.Role {
+		case store.RoleUser:
+			md.WriteString("> **" + s.You + ":** " + strings.ReplaceAll(e.Text, "\n", "\n> ") + "\n\n")
+		case store.RoleAssistant:
+			md.WriteString(e.Text + "\n\n")
+		case store.RoleError:
+			md.WriteString("**" + s.ErrorLabel + ":** `" + strings.ReplaceAll(e.Text, "`", "'") + "`\n\n")
+		}
+	}
+
+	r, err := glamour.NewTermRenderer(
+		glamour.WithStandardStyle(m.glamourStyle),
+		glamour.WithWordWrap(max(d.vp.Width-4, 20)),
+	)
+	if err != nil {
+		return md.String()
+	}
+	out, err := r.Render(md.String())
+	if err != nil {
+		return md.String()
+	}
+	return out
+}
+
+func (m *Model) updateDetail(msg tea.Msg) tea.Cmd {
+	d := &m.detail
+	key, isKey := msg.(tea.KeyMsg)
+	if !isKey {
+		var cmd tea.Cmd
+		d.vp, cmd = d.vp.Update(msg)
+		return cmd
+	}
+
+	switch key.String() {
+	case "esc":
+		return m.openList()
+	case "tab":
+		if d.canAsk() {
+			d.focusInput = !d.focusInput
+			if d.focusInput {
+				return d.input.Focus()
+			}
+			d.input.Blur()
+		}
+		return nil
+	case "pgup", "pgdown", "ctrl+u", "ctrl+d":
+		var cmd tea.Cmd
+		d.vp, cmd = d.vp.Update(msg)
+		return cmd
+	}
+
+	if d.focusInput && d.canAsk() {
+		if key.String() == "enter" {
+			q := strings.TrimSpace(d.input.Value())
+			if q == "" || m.asking[d.id] {
+				return nil
+			}
+			d.input.Reset()
+			d.err = ""
+			cmd := m.ask(d.id, q)
+			d.chat = append(d.chat, store.ChatEntry{Role: store.RoleUser, Text: q})
+			d.renderKey = ""
+			d.vp.SetContent(d.render(m))
+			d.vp.GotoBottom()
+			return cmd
+		}
+		var cmd tea.Cmd
+		d.input, cmd = d.input.Update(msg)
+		return cmd
+	}
+
+	if key.String() == "q" {
+		return m.openList()
+	}
+	var cmd tea.Cmd
+	d.vp, cmd = d.vp.Update(msg)
+	return cmd
+}
+
+func (m *Model) viewDetail() string {
+	d := &m.detail
+	var b strings.Builder
+	if d.meta == nil {
+		b.WriteString(styleFailed.Render(d.err) + "\n\n" + styleHelp.Render(m.s.HelpBack))
+		return b.String()
+	}
+	meta := d.meta
+	head := fmt.Sprintf("%s → %s", meta.Branch, meta.Base)
+	sub := fmt.Sprintf("%s · %s · %s · %s", repoName(meta.Repo), fmt.Sprintf(m.s.HeaderModelF, m.modelLabel(meta.Model)), meta.CreatedAt.Format(m.s.DateFormat), m.statusText(meta.Status))
+	b.WriteString(truncate(styleTitle.Render(head)+"  "+m.statusIcon(meta.Status)+"  "+styleDim.Render(sub), m.width) + "\n")
+	b.WriteString(styleDim.Render(strings.Repeat("─", m.width)) + "\n")
+	b.WriteString(d.vp.View() + "\n")
+
+	switch {
+	case m.asking[d.id]:
+		b.WriteString(m.spin.View() + " " + m.s.Answering)
+	case d.err != "":
+		b.WriteString(truncate(styleFailed.Render(firstLine(d.err, max(m.width-1, 1))), m.width))
+	default:
+		b.WriteString(styleDim.Render(fmt.Sprintf("%3.f%%", d.vp.ScrollPercent()*100)))
+	}
+	b.WriteString("\n")
+
+	if d.canAsk() {
+		box := styleBox
+		if d.focusInput {
+			box = styleBoxFocus
+		}
+		b.WriteString(box.Render(d.input.View()) + "\n")
+	}
+
+	help := m.s.HelpDetail
+	if d.canAsk() {
+		help = m.s.HelpDetailAsk
+	}
+	b.WriteString(styleHelp.Render(help))
+	return b.String()
+}

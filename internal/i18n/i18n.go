@@ -1,0 +1,307 @@
+// Package i18n holds every user-facing string in English and Russian.
+// Strings is a struct, not a map, so the compiler catches a missing
+// translation and the test catches an empty one.
+package i18n
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/aldeeyar/deez-review/internal/gitx"
+	"github.com/aldeeyar/deez-review/internal/runner"
+)
+
+// Strings are the texts for one language. Fields ending in "F" are
+// fmt format strings.
+type Strings struct {
+	// ReportLanguage is the language name used in the prompt to Claude.
+	ReportLanguage string
+	// YesKeys confirm a y/n question.
+	YesKeys []string
+
+	// List screen.
+	ListTitle         string
+	ListEmpty         string
+	ListHelp          string
+	ListDeleted       string
+	ListDeleteErrF    string
+	ListStopErrF      string
+	ListReadErrF      string
+	ConfirmDeleteF    string
+	ConfirmStopDelF   string
+	StatusRunning     string
+	StatusDone        string
+	StatusFailed      string
+	AgoJustNow        string
+	AgoMinutesF       string
+	AgoHoursF         string
+	AgoDaysF          string
+	QuitPending       string
+	QuitConfirm       string
+	AnswerInterrupted string
+
+	// New review form.
+	FormTitle         string
+	FieldRepo         string
+	FieldBranch       string
+	FieldBase         string
+	FieldModel        string
+	FieldDesc         string
+	PlaceholderRepo   string
+	PlaceholderBranch string
+	PlaceholderDesc   string
+	ModelFromAgent    string
+	FormBusy          string
+	HelpForm          string
+	HelpFormBase      string
+	HelpFormModel     string
+	HelpFormDesc      string
+
+	// Review screen.
+	AskPlaceholder   string
+	TaskHeading      string
+	ReviewRunning    string
+	ReviewFailed     string
+	QuestionsHeading string
+	You              string
+	ErrorLabel       string
+	HeaderModelF     string
+	DateFormat       string
+	Answering        string
+	HelpDetail       string
+	HelpDetailAsk    string
+	HelpBack         string
+
+	// Errors.
+	ErrNoBranch       string
+	ErrBranchMissingF string
+	ErrNotDone        string
+	ErrEmptyQuestion  string
+
+	// CLI.
+	CLIStartingF string
+
+	// doctor / first run.
+	DoctorFirstRun       string
+	ClaudeOKF            string
+	ClaudeMissing        string
+	GitOK                string
+	GitMissing           string
+	DirsOKF              string
+	DirsErrF             string
+	MigratedF            string
+	MigrateSkippedF      string
+	PressEnter           string
+	ConfigCreatedF       string
+	ConfigExistsF        string
+	ConfigErrF           string
+	AgentBuiltin         string
+	AgentDetectedF       string
+	AgentOKF             string
+	AgentMissingF        string
+	PathWarnF            string
+	DoctorOK             string
+	DoctorFailed         string
+	AgentMissingRunErrF  string
+	ClaudeMissingRunHint string
+}
+
+var en = Strings{
+	ReportLanguage: "English",
+	YesKeys:        []string{"y"},
+
+	ListTitle:         "Reviews",
+	ListEmpty:         "No reviews yet. Press n to start one.",
+	ListHelp:          "n new · enter open · d delete · r refresh · q quit",
+	ListDeleted:       "deleted",
+	ListDeleteErrF:    "could not delete: %s",
+	ListStopErrF:      "could not stop the review: %s",
+	ListReadErrF:      "could not read history: %s",
+	ConfirmDeleteF:    "Delete review %s → %s? (y/n)",
+	ConfirmStopDelF:   "Review %s → %s is still running. Stop and delete it? (y/n)",
+	StatusRunning:     "running",
+	StatusDone:        "done",
+	StatusFailed:      "failed",
+	AgoJustNow:        "just now",
+	AgoMinutesF:       "%dm ago",
+	AgoHoursF:         "%dh ago",
+	AgoDaysF:          "%dd ago",
+	QuitPending:       "Claude is still answering a question; the answer will be lost if you quit.",
+	QuitConfirm:       "Quit? (y/n)",
+	AnswerInterrupted: "answer interrupted: the TUI was closed before it arrived",
+
+	FormTitle:         "New review",
+	FieldRepo:         "Repository",
+	FieldBranch:       "Branch",
+	FieldBase:         "Compare with",
+	FieldModel:        "Model",
+	FieldDesc:         "Task description",
+	PlaceholderRepo:   "path to a git repository",
+	PlaceholderBranch: "e.g. feature/login",
+	PlaceholderDesc:   "optional: what the change should do (paste the ticket text)",
+	ModelFromAgent:    "agent's",
+	FormBusy:          "checking branches and starting the review…",
+	HelpForm:          "tab/↑↓ field · enter next · ctrl+s start · esc back",
+	HelpFormBase:      "enter start · tab/↑↓ field (model, description) · ctrl+s start · esc back",
+	HelpFormModel:     "←→ choose model · enter start · tab/↑↓ field · esc back",
+	HelpFormDesc:      "tab/shift+tab field · ctrl+s start · esc back",
+
+	AskPlaceholder:   "Ask about the review… (enter to send, alt+enter for a new line)",
+	TaskHeading:      "Task description",
+	ReviewRunning:    "_The review is running. You can quit the TUI; it will continue in the background._",
+	ReviewFailed:     "**The review failed:**",
+	QuestionsHeading: "Questions",
+	You:              "You",
+	ErrorLabel:       "Error",
+	HeaderModelF:     "model: %s",
+	DateFormat:       "Jan 2 15:04",
+	Answering:        "Claude is answering…",
+	HelpDetail:       "↑↓/pgup/pgdn scroll · esc back",
+	HelpDetailAsk:    "enter ask · tab switch input/text · pgup/pgdn scroll · esc back",
+	HelpBack:         "esc back",
+
+	ErrNoBranch:       "enter a branch",
+	ErrBranchMissingF: "branch %q not found locally or on origin",
+	ErrNotDone:        "you can ask questions only about a finished review",
+	ErrEmptyQuestion:  "empty question",
+
+	CLIStartingF: "Reviewing %s → %s, model %s (id %s)...\n",
+
+	DoctorFirstRun:       "First run: checking the environment.",
+	ClaudeOKF:            "Claude Code CLI: %s",
+	ClaudeMissing:        "Claude Code CLI not found in PATH. Install it: https://docs.claude.com/en/docs/claude-code/setup",
+	GitOK:                "git found",
+	GitMissing:           "git not found in PATH",
+	DirsOKF:              "config: %s · data: %s",
+	DirsErrF:             "cannot create directories: %s",
+	MigratedF:            "moved review history from %s to %s",
+	MigrateSkippedF:      "review history not moved: %s",
+	PressEnter:           "Press Enter to open deez-review…",
+	ConfigCreatedF:       "created config %s",
+	ConfigExistsF:        "config %s",
+	ConfigErrF:           "config: %s",
+	AgentBuiltin:         "agent: built-in reviewer (set \"agent\" in the config to use your own)",
+	AgentDetectedF:       "agent: found your %q agent and set it in the config",
+	AgentOKF:             "agent: %s",
+	AgentMissingF:        "agent %q not found in ~/.claude/agents; it may still come from a plugin or a repository's .claude/agents",
+	PathWarnF:            "%s is not in PATH; add it to run deez-review from anywhere",
+	DoctorOK:             "All set. Run deez-review inside a git repository.",
+	DoctorFailed:         "Fix the problems above and run deez-review doctor again.",
+	AgentMissingRunErrF:  "agent %q not found in ~/.claude/agents or %s/.claude/agents; fix \"agent\" in %s or set it to \"\" for the built-in reviewer",
+	ClaudeMissingRunHint: "run deez-review doctor for details",
+}
+
+var ru = Strings{
+	ReportLanguage: "Russian",
+	YesKeys:        []string{"y", "д"},
+
+	ListTitle:         "Ревью",
+	ListEmpty:         "Пока нет ни одного ревью. Нажмите n, чтобы запустить.",
+	ListHelp:          "n новое · enter открыть · d удалить · r обновить · q выход",
+	ListDeleted:       "удалено",
+	ListDeleteErrF:    "не удалось удалить: %s",
+	ListStopErrF:      "не удалось остановить ревью: %s",
+	ListReadErrF:      "ошибка чтения истории: %s",
+	ConfirmDeleteF:    "Удалить ревью %s → %s? (y/n)",
+	ConfirmStopDelF:   "Ревью %s → %s ещё идёт. Остановить и удалить? (y/n)",
+	StatusRunning:     "идёт ревью",
+	StatusDone:        "готово",
+	StatusFailed:      "ошибка",
+	AgoJustNow:        "только что",
+	AgoMinutesF:       "%d мин",
+	AgoHoursF:         "%d ч",
+	AgoDaysF:          "%d д",
+	QuitPending:       "Claude ещё отвечает на вопрос — при выходе ответ потеряется.",
+	QuitConfirm:       "Выйти? (y/n)",
+	AnswerInterrupted: "ответ прерван: TUI закрыт до получения ответа",
+
+	FormTitle:         "Новое ревью",
+	FieldRepo:         "Репозиторий",
+	FieldBranch:       "Ветка",
+	FieldBase:         "Сравнить с",
+	FieldModel:        "Модель",
+	FieldDesc:         "Описание задачи",
+	PlaceholderRepo:   "путь к git-репозиторию",
+	PlaceholderBranch: "например feature/login",
+	PlaceholderDesc:   "необязательно: что должна делать задача (можно вставить текст из тикета)",
+	ModelFromAgent:    "из агента",
+	FormBusy:          "проверяю ветки и запускаю ревью…",
+	HelpForm:          "tab/↑↓ поле · enter дальше · ctrl+s запустить · esc назад",
+	HelpFormBase:      "enter запустить · tab/↑↓ поле (модель, описание) · ctrl+s запустить · esc назад",
+	HelpFormModel:     "←→ выбрать модель · enter запустить · tab/↑↓ поле · esc назад",
+	HelpFormDesc:      "tab/shift+tab поле · ctrl+s запустить · esc назад",
+
+	AskPlaceholder:   "Вопрос по ревью… (enter — отправить, alt+enter — новая строка)",
+	TaskHeading:      "Описание задачи",
+	ReviewRunning:    "_Ревью выполняется. Можно выйти из TUI: оно продолжится в фоне._",
+	ReviewFailed:     "**Ревью завершилось с ошибкой:**",
+	QuestionsHeading: "Вопросы",
+	You:              "Вы",
+	ErrorLabel:       "Ошибка",
+	HeaderModelF:     "модель: %s",
+	DateFormat:       "02.01 15:04",
+	Answering:        "Claude отвечает…",
+	HelpDetail:       "↑↓/pgup/pgdn прокрутка · esc назад",
+	HelpDetailAsk:    "enter спросить · tab фокус ввод/текст · pgup/pgdn прокрутка · esc назад",
+	HelpBack:         "esc назад",
+
+	ErrNoBranch:       "укажите ветку",
+	ErrBranchMissingF: "ветка %q не найдена ни локально, ни в origin",
+	ErrNotDone:        "вопросы можно задавать только по завершённому ревью",
+	ErrEmptyQuestion:  "пустой вопрос",
+
+	CLIStartingF: "Ревью %s → %s, модель %s (id %s)...\n",
+
+	DoctorFirstRun:       "Первый запуск: проверяю окружение.",
+	ClaudeOKF:            "Claude Code CLI: %s",
+	ClaudeMissing:        "Claude Code CLI не найден в PATH. Установка: https://docs.claude.com/en/docs/claude-code/setup",
+	GitOK:                "git найден",
+	GitMissing:           "git не найден в PATH",
+	DirsOKF:              "конфиг: %s · данные: %s",
+	DirsErrF:             "не удалось создать папки: %s",
+	MigratedF:            "история ревью перенесена из %s в %s",
+	MigrateSkippedF:      "история ревью не перенесена: %s",
+	PressEnter:           "Нажмите Enter, чтобы открыть deez-review…",
+	ConfigCreatedF:       "создан конфиг %s",
+	ConfigExistsF:        "конфиг %s",
+	ConfigErrF:           "конфиг: %s",
+	AgentBuiltin:         "агент: встроенный ревьюер (чтобы использовать свой, укажите \"agent\" в конфиге)",
+	AgentDetectedF:       "агент: найден ваш агент %q, он записан в конфиг",
+	AgentOKF:             "агент: %s",
+	AgentMissingF:        "агент %q не найден в ~/.claude/agents; он может быть из плагина или из .claude/agents репозитория",
+	PathWarnF:            "%s нет в PATH; добавьте, чтобы запускать deez-review из любой папки",
+	DoctorOK:             "Всё готово. Запускайте deez-review внутри git-репозитория.",
+	DoctorFailed:         "Исправьте проблемы выше и снова запустите deez-review doctor.",
+	AgentMissingRunErrF:  "агент %q не найден ни в ~/.claude/agents, ни в %s/.claude/agents; исправьте \"agent\" в %s или укажите \"\" для встроенного ревьюера",
+	ClaudeMissingRunHint: "подробности: deez-review doctor",
+}
+
+// For returns the strings for lang, falling back to English.
+func For(lang string) *Strings {
+	if lang == "ru" {
+		return &ru
+	}
+	return &en
+}
+
+// IsYes reports whether key confirms a y/n question.
+func (s *Strings) IsYes(key string) bool { return slices.Contains(s.YesKeys, key) }
+
+// Error translates known errors; others keep their own text.
+func (s *Strings) Error(err error) string {
+	var nf *gitx.BranchNotFoundError
+	switch {
+	case err == nil:
+		return ""
+	case errors.As(err, &nf):
+		return fmt.Sprintf(s.ErrBranchMissingF, nf.Name)
+	case errors.Is(err, runner.ErrNoBranch):
+		return s.ErrNoBranch
+	case errors.Is(err, runner.ErrNotDone):
+		return s.ErrNotDone
+	case errors.Is(err, runner.ErrEmptyQuestion):
+		return s.ErrEmptyQuestion
+	}
+	return err.Error()
+}
