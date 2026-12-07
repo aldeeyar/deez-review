@@ -52,6 +52,7 @@ type Meta struct {
 	Model       string    `json:"model,omitempty"`    // "" = the agent's own model
 	Language    string    `json:"language,omitempty"` // report language name, e.g. "English"
 	Agent       string    `json:"agent,omitempty"`    // "" = built-in agent
+	Engine      string    `json:"engine,omitempty"`   // "claude" or "codex"; "" = claude
 	SessionID   string    `json:"session_id"`
 	Status      Status    `json:"status"`
 	Error       string    `json:"error,omitempty"`

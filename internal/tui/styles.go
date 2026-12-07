@@ -7,6 +7,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/aldeeyar/deez-review/internal/engine"
 	"github.com/aldeeyar/deez-review/internal/store"
 )
 
@@ -46,12 +47,17 @@ func (m *Model) statusText(s store.Status) string {
 	}
 }
 
-// modelLabel names a model, "" being the agent's own.
-func (m *Model) modelLabel(model string) string {
-	if model == "" {
+// modelLabel names a model, "" being the agent's own (claude) or the
+// CLI's default (codex).
+func (m *Model) modelLabel(eng, model string) string {
+	switch {
+	case model != "":
+		return model
+	case eng == engine.Codex:
+		return m.s.ModelDefault
+	default:
 		return m.s.ModelFromAgent
 	}
-	return model
 }
 
 func repoName(path string) string { return filepath.Base(path) }

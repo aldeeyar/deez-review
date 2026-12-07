@@ -52,11 +52,25 @@ type Strings struct {
 	PlaceholderBranch string
 	PlaceholderDesc   string
 	ModelFromAgent    string
+	ModelDefault      string
 	FormBusy          string
 	HelpForm          string
 	HelpFormBase      string
 	HelpFormModel     string
 	HelpFormDesc      string
+
+	// Settings screen.
+	SettingsTitle    string
+	FieldEngine      string
+	FieldLanguage    string
+	FieldAgent       string
+	PlaceholderAgent string
+	PlaceholderModel string
+	AgentCodexNote   string
+	HelpSettings     string
+	HelpSettingsPick string
+	SettingsSavedF   string
+	SettingsSaveErrF string
 
 	// Review screen.
 	AskPlaceholder   string
@@ -86,6 +100,8 @@ type Strings struct {
 	DoctorFirstRun       string
 	ClaudeOKF            string
 	ClaudeMissing        string
+	CodexOKF             string
+	CodexMissing         string
 	GitOK                string
 	GitMissing           string
 	DirsOKF              string
@@ -113,7 +129,7 @@ var en = Strings{
 
 	ListTitle:         "Reviews",
 	ListEmpty:         "No reviews yet. Press n to start one.",
-	ListHelp:          "n new · enter open · d delete · r refresh · q quit",
+	ListHelp:          "n new · enter open · d delete · s settings · r refresh · q quit",
 	ListDeleted:       "deleted",
 	ListDeleteErrF:    "could not delete: %s",
 	ListStopErrF:      "could not stop the review: %s",
@@ -127,7 +143,7 @@ var en = Strings{
 	AgoMinutesF:       "%dm ago",
 	AgoHoursF:         "%dh ago",
 	AgoDaysF:          "%dd ago",
-	QuitPending:       "Claude is still answering a question; the answer will be lost if you quit.",
+	QuitPending:       "A question is still being answered; the answer will be lost if you quit.",
 	QuitConfirm:       "Quit? (y/n)",
 	AnswerInterrupted: "answer interrupted: the TUI was closed before it arrived",
 
@@ -141,11 +157,24 @@ var en = Strings{
 	PlaceholderBranch: "e.g. feature/login",
 	PlaceholderDesc:   "optional: what the change should do (paste the ticket text)",
 	ModelFromAgent:    "agent's",
+	ModelDefault:      "default",
 	FormBusy:          "checking branches and starting the review…",
 	HelpForm:          "tab/↑↓ field · enter next · ctrl+s start · esc back",
 	HelpFormBase:      "enter start · tab/↑↓ field (model, description) · ctrl+s start · esc back",
 	HelpFormModel:     "←→ choose model · enter start · tab/↑↓ field · esc back",
 	HelpFormDesc:      "tab/shift+tab field · ctrl+s start · esc back",
+
+	SettingsTitle:    "Settings",
+	FieldEngine:      "Review with",
+	FieldLanguage:    "Language",
+	FieldAgent:       "Claude agent",
+	PlaceholderAgent: "empty: built-in reviewer",
+	PlaceholderModel: "empty: the default model",
+	AgentCodexNote:   "Codex always uses the built-in reviewer",
+	HelpSettings:     "tab/↑↓ field · enter/ctrl+s save · esc back",
+	HelpSettingsPick: "←→ choose · tab/↑↓ field · enter/ctrl+s save · esc back",
+	SettingsSavedF:   "settings saved to %s",
+	SettingsSaveErrF: "could not save settings: %s",
 
 	AskPlaceholder:   "Ask about the review… (enter to send, alt+enter for a new line)",
 	TaskHeading:      "Task description",
@@ -156,7 +185,7 @@ var en = Strings{
 	ErrorLabel:       "Error",
 	HeaderModelF:     "model: %s",
 	DateFormat:       "Jan 2 15:04",
-	Answering:        "Claude is answering…",
+	Answering:        "answering…",
 	HelpDetail:       "↑↓/pgup/pgdn scroll · esc back",
 	HelpDetailAsk:    "enter ask · tab switch input/text · pgup/pgdn scroll · esc back",
 	HelpBack:         "esc back",
@@ -166,11 +195,13 @@ var en = Strings{
 	ErrNotDone:        "you can ask questions only about a finished review",
 	ErrEmptyQuestion:  "empty question",
 
-	CLIStartingF: "Reviewing %s → %s, model %s (id %s)...\n",
+	CLIStartingF: "Reviewing %s → %s with %s, model %s (id %s)...\n",
 
 	DoctorFirstRun:       "First run: checking the environment.",
 	ClaudeOKF:            "Claude Code CLI: %s",
 	ClaudeMissing:        "Claude Code CLI not found in PATH. Install it: https://docs.claude.com/en/docs/claude-code/setup",
+	CodexOKF:             "Codex CLI: %s",
+	CodexMissing:         "Codex CLI not found in PATH. Install it: https://github.com/openai/codex",
 	GitOK:                "git found",
 	GitMissing:           "git not found in PATH",
 	DirsOKF:              "config: %s · data: %s",
@@ -181,14 +212,14 @@ var en = Strings{
 	ConfigCreatedF:       "created config %s",
 	ConfigExistsF:        "config %s",
 	ConfigErrF:           "config: %s",
-	AgentBuiltin:         "agent: built-in reviewer (set \"agent\" in the config to use your own)",
+	AgentBuiltin:         "agent: built-in reviewer (pick your own Claude agent in the settings: s in the TUI)",
 	AgentDetectedF:       "agent: found your %q agent and set it in the config",
 	AgentOKF:             "agent: %s",
 	AgentMissingF:        "agent %q not found in ~/.claude/agents; it may still come from a plugin or a repository's .claude/agents",
 	PathWarnF:            "%s is not in PATH; add it to run deez-review from anywhere",
 	DoctorOK:             "All set. Run deez-review inside a git repository.",
 	DoctorFailed:         "Fix the problems above and run deez-review doctor again.",
-	AgentMissingRunErrF:  "agent %q not found in ~/.claude/agents or %s/.claude/agents; fix \"agent\" in %s or set it to \"\" for the built-in reviewer",
+	AgentMissingRunErrF:  "agent %q not found in ~/.claude/agents or %s/.claude/agents; fix it in the settings (s in the TUI) or in %s; empty means the built-in reviewer",
 	ClaudeMissingRunHint: "run deez-review doctor for details",
 }
 
@@ -198,7 +229,7 @@ var ru = Strings{
 
 	ListTitle:         "Ревью",
 	ListEmpty:         "Пока нет ни одного ревью. Нажмите n, чтобы запустить.",
-	ListHelp:          "n новое · enter открыть · d удалить · r обновить · q выход",
+	ListHelp:          "n новое · enter открыть · d удалить · s настройки · r обновить · q выход",
 	ListDeleted:       "удалено",
 	ListDeleteErrF:    "не удалось удалить: %s",
 	ListStopErrF:      "не удалось остановить ревью: %s",
@@ -212,7 +243,7 @@ var ru = Strings{
 	AgoMinutesF:       "%d мин",
 	AgoHoursF:         "%d ч",
 	AgoDaysF:          "%d д",
-	QuitPending:       "Claude ещё отвечает на вопрос — при выходе ответ потеряется.",
+	QuitPending:       "Ответ на вопрос ещё не пришёл — при выходе он потеряется.",
 	QuitConfirm:       "Выйти? (y/n)",
 	AnswerInterrupted: "ответ прерван: TUI закрыт до получения ответа",
 
@@ -226,11 +257,24 @@ var ru = Strings{
 	PlaceholderBranch: "например feature/login",
 	PlaceholderDesc:   "необязательно: что должна делать задача (можно вставить текст из тикета)",
 	ModelFromAgent:    "из агента",
+	ModelDefault:      "по умолчанию",
 	FormBusy:          "проверяю ветки и запускаю ревью…",
 	HelpForm:          "tab/↑↓ поле · enter дальше · ctrl+s запустить · esc назад",
 	HelpFormBase:      "enter запустить · tab/↑↓ поле (модель, описание) · ctrl+s запустить · esc назад",
 	HelpFormModel:     "←→ выбрать модель · enter запустить · tab/↑↓ поле · esc назад",
 	HelpFormDesc:      "tab/shift+tab поле · ctrl+s запустить · esc назад",
+
+	SettingsTitle:    "Настройки",
+	FieldEngine:      "Ревьюит",
+	FieldLanguage:    "Язык",
+	FieldAgent:       "Агент Claude",
+	PlaceholderAgent: "пусто: встроенный ревьюер",
+	PlaceholderModel: "пусто: модель по умолчанию",
+	AgentCodexNote:   "Codex всегда использует встроенного ревьюера",
+	HelpSettings:     "tab/↑↓ поле · enter/ctrl+s сохранить · esc назад",
+	HelpSettingsPick: "←→ выбрать · tab/↑↓ поле · enter/ctrl+s сохранить · esc назад",
+	SettingsSavedF:   "настройки сохранены в %s",
+	SettingsSaveErrF: "не удалось сохранить настройки: %s",
 
 	AskPlaceholder:   "Вопрос по ревью… (enter — отправить, alt+enter — новая строка)",
 	TaskHeading:      "Описание задачи",
@@ -241,7 +285,7 @@ var ru = Strings{
 	ErrorLabel:       "Ошибка",
 	HeaderModelF:     "модель: %s",
 	DateFormat:       "02.01 15:04",
-	Answering:        "Claude отвечает…",
+	Answering:        "отвечает…",
 	HelpDetail:       "↑↓/pgup/pgdn прокрутка · esc назад",
 	HelpDetailAsk:    "enter спросить · tab фокус ввод/текст · pgup/pgdn прокрутка · esc назад",
 	HelpBack:         "esc назад",
@@ -251,11 +295,13 @@ var ru = Strings{
 	ErrNotDone:        "вопросы можно задавать только по завершённому ревью",
 	ErrEmptyQuestion:  "пустой вопрос",
 
-	CLIStartingF: "Ревью %s → %s, модель %s (id %s)...\n",
+	CLIStartingF: "Ревью %s → %s через %s, модель %s (id %s)...\n",
 
 	DoctorFirstRun:       "Первый запуск: проверяю окружение.",
 	ClaudeOKF:            "Claude Code CLI: %s",
 	ClaudeMissing:        "Claude Code CLI не найден в PATH. Установка: https://docs.claude.com/en/docs/claude-code/setup",
+	CodexOKF:             "Codex CLI: %s",
+	CodexMissing:         "Codex CLI не найден в PATH. Установка: https://github.com/openai/codex",
 	GitOK:                "git найден",
 	GitMissing:           "git не найден в PATH",
 	DirsOKF:              "конфиг: %s · данные: %s",
@@ -266,14 +312,14 @@ var ru = Strings{
 	ConfigCreatedF:       "создан конфиг %s",
 	ConfigExistsF:        "конфиг %s",
 	ConfigErrF:           "конфиг: %s",
-	AgentBuiltin:         "агент: встроенный ревьюер (чтобы использовать свой, укажите \"agent\" в конфиге)",
+	AgentBuiltin:         "агент: встроенный ревьюер (своего агента Claude можно выбрать в настройках: s в TUI)",
 	AgentDetectedF:       "агент: найден ваш агент %q, он записан в конфиг",
 	AgentOKF:             "агент: %s",
 	AgentMissingF:        "агент %q не найден в ~/.claude/agents; он может быть из плагина или из .claude/agents репозитория",
 	PathWarnF:            "%s нет в PATH; добавьте, чтобы запускать deez-review из любой папки",
 	DoctorOK:             "Всё готово. Запускайте deez-review внутри git-репозитория.",
 	DoctorFailed:         "Исправьте проблемы выше и снова запустите deez-review doctor.",
-	AgentMissingRunErrF:  "агент %q не найден ни в ~/.claude/agents, ни в %s/.claude/agents; исправьте \"agent\" в %s или укажите \"\" для встроенного ревьюера",
+	AgentMissingRunErrF:  "агент %q не найден ни в ~/.claude/agents, ни в %s/.claude/agents; исправьте его в настройках (s в TUI) или в %s; пусто — встроенный ревьюер",
 	ClaudeMissingRunHint: "подробности: deez-review doctor",
 }
 

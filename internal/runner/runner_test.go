@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aldeeyar/deez-review/internal/claude"
+	"github.com/aldeeyar/deez-review/internal/engine"
 	"github.com/aldeeyar/deez-review/internal/store"
 )
 
@@ -16,37 +16,46 @@ type fakeClaude struct {
 	resumeErr   error
 	startErr    error
 	resumeSID   string // session_id returned by Resume ("" = same as asked)
+	startSID    string // session_id returned by Start ("" = same as asked), like codex
 	lastPrompt  string
 	models      []string // model passed on each call
 	agents      []string // agent name passed on each call
 }
 
-func (f *fakeClaude) Start(_ context.Context, req claude.Request) (claude.Result, error) {
+func (f *fakeClaude) Start(_ context.Context, req engine.Request) (engine.Result, error) {
 	sid, model, prompt := req.SessionID, req.Model, req.Prompt
 	f.agents = append(f.agents, req.Agent.Name)
 	f.models = append(f.models, model)
 	f.startCalls = append(f.startCalls, sid)
 	f.lastPrompt = prompt
 	if f.startErr != nil {
-		return claude.Result{}, f.startErr
+		return engine.Result{}, f.startErr
 	}
-	return claude.Result{Result: "ответ-start", SessionID: sid}, nil
+	if f.startSID != "" {
+		sid = f.startSID
+	}
+	return engine.Result{Text: "ответ-start", SessionID: sid}, nil
 }
 
-func (f *fakeClaude) Resume(_ context.Context, req claude.Request) (claude.Result, error) {
+func (f *fakeClaude) Resume(_ context.Context, req engine.Request) (engine.Result, error) {
 	sid, model, prompt := req.SessionID, req.Model, req.Prompt
 	f.agents = append(f.agents, req.Agent.Name)
 	f.models = append(f.models, model)
 	f.resumeCalls = append(f.resumeCalls, sid)
 	f.lastPrompt = prompt
 	if f.resumeErr != nil {
-		return claude.Result{}, f.resumeErr
+		return engine.Result{}, f.resumeErr
 	}
 	out := f.resumeSID
 	if out == "" {
 		out = sid
 	}
-	return claude.Result{Result: "ответ-resume", SessionID: out}, nil
+	return engine.Result{Text: "ответ-resume", SessionID: out}, nil
+}
+
+// only runs every review with e, registered as claude.
+func only(e engine.Engine) map[string]engine.Engine {
+	return map[string]engine.Engine{engine.Claude: e}
 }
 
 func newDoneReview(t *testing.T, st *store.Store) *store.Meta {
@@ -88,7 +97,7 @@ func TestAsk(t *testing.T) {
 		},
 		{
 			name:       "missing session falls back to new one",
-			fake:       &fakeClaude{resumeErr: claude.ErrSessionNotFound},
+			fake:       &fakeClaude{resumeErr: engine.ErrSessionNotFound},
 			wantAnswer: "ответ-start",
 			wantStart:  true,
 		},
@@ -103,7 +112,7 @@ func TestAsk(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			st := store.New(t.TempDir())
 			m := newDoneReview(t, st)
-			r := &Runner{Store: st, Claude: tt.fake}
+			r := &Runner{Store: st, Engines: only(tt.fake)}
 
 			got, err := r.Ask(context.Background(), m.ID, "  почему?  ")
 			if (err != nil) != tt.wantErr {
@@ -164,7 +173,7 @@ func TestAskRejectsUnfinishedReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := &fakeClaude{}
-	r := &Runner{Store: st, Claude: f}
+	r := &Runner{Store: st, Engines: only(f)}
 	if _, err := r.Ask(context.Background(), m.ID, "q"); err == nil {
 		t.Fatal("want error for running review")
 	}
@@ -197,5 +206,28 @@ func TestReviewPrompt(t *testing.T) {
 				t.Error("description missing")
 			}
 		})
+	}
+}
+
+func TestAskWithoutSessionStartsFromReport(t *testing.T) {
+	st := store.New(t.TempDir())
+	m := newDoneReview(t, st)
+	m.SessionID = "" // a codex review whose thread ID was never reported
+	if err := st.Save(m); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WriteReport(m.ID, "ОТЧЁТ"); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeClaude{startSID: "new-thread"}
+	r := &Runner{Store: st, Engines: only(f)}
+	if _, err := r.Ask(context.Background(), m.ID, "почему?"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.resumeCalls) != 0 || len(f.startCalls) != 1 {
+		t.Fatalf("resume %v start %v", f.resumeCalls, f.startCalls)
+	}
+	if saved, _ := st.Load(m.ID); saved.SessionID != "new-thread" {
+		t.Fatalf("session = %q", saved.SessionID)
 	}
 }

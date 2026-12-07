@@ -14,6 +14,7 @@ import (
 
 	"github.com/aldeeyar/deez-review/internal/agent"
 	"github.com/aldeeyar/deez-review/internal/config"
+	"github.com/aldeeyar/deez-review/internal/engine"
 	"github.com/aldeeyar/deez-review/internal/store"
 )
 
@@ -31,6 +32,7 @@ type CheckID string
 
 const (
 	CheckClaude  CheckID = "claude"
+	CheckCodex   CheckID = "codex"
 	CheckGit     CheckID = "git"
 	CheckDirs    CheckID = "dirs"
 	CheckMigrate CheckID = "migrate"
@@ -65,6 +67,7 @@ type Env struct {
 	DataDir       string
 	LegacyDataDir string // pre-rename history (~/.local/share/review)
 	Language      string // used when creating the config; "" = default
+	Engine        string // --engine: the CLI to require, and the new config's engine
 }
 
 // DefaultEnv is the real environment.
@@ -98,15 +101,27 @@ func DefaultEnv() (Env, error) {
 	}, nil
 }
 
-// ErrClaudeMissing means the claude CLI is not in PATH.
-var ErrClaudeMissing = errors.New("claude CLI not found in PATH")
+// EngineAvailable is the quick check done on every start: is the CLI of
+// engine name (its binary has the same name) in PATH?
+func EngineAvailable(env Env, name string) bool {
+	_, err := env.LookPath(engine.Or(name))
+	return err == nil
+}
 
-// ClaudeAvailable is the quick check done on every start.
-func ClaudeAvailable(env Env) error {
-	if _, err := env.LookPath("claude"); err != nil {
-		return ErrClaudeMissing
+// checkIDs maps an engine to its check.
+var checkIDs = map[string]CheckID{engine.Claude: CheckClaude, engine.Codex: CheckCodex}
+
+// engineCheck runs `<engine> --version`.
+func engineCheck(env Env, name string) Check {
+	id := checkIDs[name]
+	if _, err := env.LookPath(name); err != nil {
+		return Check{ID: id, Status: Fail}
 	}
-	return nil
+	v, err := env.Output(name, "--version")
+	if err != nil {
+		return Check{ID: id, Status: Fail, Arg: err.Error()}
+	}
+	return Check{ID: id, Status: OK, Arg: firstLine(v)}
 }
 
 // Doctor runs all checks, creating directories and the config as needed.
@@ -114,13 +129,30 @@ func ClaudeAvailable(env Env) error {
 func Doctor(env Env) (cfg config.Config, checks []Check, ok bool) {
 	add := func(c Check) { checks = append(checks, c) }
 
-	// 1. claude CLI.
-	if _, err := env.LookPath("claude"); err != nil {
-		add(Check{ID: CheckClaude, Status: Fail})
-	} else if v, err := env.Output("claude", "--version"); err != nil {
-		add(Check{ID: CheckClaude, Status: Fail, Arg: err.Error()})
-	} else {
-		add(Check{ID: CheckClaude, Status: OK, Arg: firstLine(v)})
+	cfg, exists, cfgErr := config.Load(env.ConfigPath)
+
+	// 1. CLIs. The selected engine's is required; the other one is only
+	// reported when installed. A new config picks codex if it is the
+	// only one installed.
+	results := map[string]Check{}
+	for _, name := range engine.Names {
+		results[name] = engineCheck(env, name)
+	}
+	required := cfg.Engine
+	switch {
+	case env.Engine != "":
+		required = env.Engine
+		if !exists && cfgErr == nil {
+			cfg.Engine = env.Engine
+		}
+	case !exists && cfgErr == nil && results[engine.Claude].Status != OK && results[engine.Codex].Status == OK:
+		cfg.Engine, required = engine.Codex, engine.Codex
+	}
+	add(results[required])
+	for _, name := range engine.Names {
+		if name != required && results[name].Status == OK {
+			add(results[name])
+		}
 	}
 
 	// 2. git.
@@ -146,10 +178,9 @@ func Doctor(env Env) (cfg config.Config, checks []Check, ok bool) {
 	// 4. Config. It is written only when everything above passed: its
 	// absence is what makes the next start run these checks again.
 	failed := slices.ContainsFunc(checks, func(c Check) bool { return c.Status == Fail })
-	cfg, exists, err := config.Load(env.ConfigPath)
 	switch {
-	case err != nil:
-		add(Check{ID: CheckConfig, Status: Fail, Arg: err.Error()})
+	case cfgErr != nil:
+		add(Check{ID: CheckConfig, Status: Fail, Arg: cfgErr.Error()})
 	case exists:
 		add(Check{ID: CheckConfig, Status: OK, Arg: env.ConfigPath})
 	case failed:
@@ -161,28 +192,29 @@ func Doctor(env Env) (cfg config.Config, checks []Check, ok bool) {
 		if env.Language != "" {
 			cfg.Language = env.Language
 		}
-		if agent.Exists(DetectedAgent, env.Home, "") {
-			cfg.Agent, detected = DetectedAgent, true
+		if cfg.Engine == engine.Claude && agent.Exists(DetectedAgent, env.Home, "") {
+			cfg.Claude.Agent, detected = DetectedAgent, true
 		}
 		if err := config.Save(env.ConfigPath, cfg); err != nil {
 			add(Check{ID: CheckConfig, Status: Fail, Arg: err.Error()})
 		} else {
 			add(Check{ID: CheckConfig, Status: OK, Arg: env.ConfigPath, Created: true})
 			if detected {
-				add(Check{ID: CheckAgent, Status: OK, Arg: cfg.Agent, Detected: true})
+				add(Check{ID: CheckAgent, Status: OK, Arg: cfg.Claude.Agent, Detected: true})
 			}
 		}
 	}
 
-	// 5. Agent (unless just detected above).
+	// 5. Agent (unless just detected above). Codex always uses the
+	// built-in reviewer.
 	if !slices.ContainsFunc(checks, func(c Check) bool { return c.ID == CheckAgent }) {
-		switch {
-		case cfg.Agent == "":
+		switch name := cfg.Agent(); {
+		case name == "":
 			add(Check{ID: CheckAgent, Status: OK})
-		case agent.Exists(cfg.Agent, env.Home, ""):
-			add(Check{ID: CheckAgent, Status: OK, Arg: cfg.Agent})
+		case agent.Exists(name, env.Home, ""):
+			add(Check{ID: CheckAgent, Status: OK, Arg: name})
 		default:
-			add(Check{ID: CheckAgent, Status: Warn, Arg: cfg.Agent})
+			add(Check{ID: CheckAgent, Status: Warn, Arg: name})
 		}
 	}
 

@@ -47,7 +47,7 @@ func TestParseReviewArgs(t *testing.T) {
 	}
 }
 
-func TestExtractLang(t *testing.T) {
+func TestExtractFlag(t *testing.T) {
 	tests := []struct {
 		args     []string
 		wantLang string
@@ -61,7 +61,7 @@ func TestExtractLang(t *testing.T) {
 		{args: []string{"--lang"}, wantErr: true},
 	}
 	for _, tt := range tests {
-		lang, rest, err := extractLang(tt.args)
+		lang, rest, err := extractFlag(tt.args, "lang", []string{"en", "ru"})
 		if (err != nil) != tt.wantErr {
 			t.Fatalf("%q: err = %v", tt.args, err)
 		}
@@ -71,11 +71,23 @@ func TestExtractLang(t *testing.T) {
 	}
 }
 
+func TestExtractEngineKeepsOtherFlags(t *testing.T) {
+	name, rest, err := extractFlag([]string{"-m", "opus", "--engine=codex", "feat"}, "engine", []string{"claude", "codex"})
+	if err != nil || name != "codex" || !slices.Equal(rest, []string{"-m", "opus", "feat"}) {
+		t.Fatalf("got %q %q %v", name, rest, err)
+	}
+	if _, _, err := extractFlag([]string{"--engine", "gemini"}, "engine", []string{"claude", "codex"}); err == nil {
+		t.Fatal("unknown engine accepted")
+	}
+}
+
 func TestCheckTextCoversAllChecks(t *testing.T) {
 	s := i18n.For("en")
 	checks := []setup.Check{
 		{ID: setup.CheckClaude, Status: setup.OK, Arg: "v1"},
 		{ID: setup.CheckClaude, Status: setup.Fail},
+		{ID: setup.CheckCodex, Status: setup.OK, Arg: "v2"},
+		{ID: setup.CheckCodex, Status: setup.Fail},
 		{ID: setup.CheckGit, Status: setup.OK},
 		{ID: setup.CheckGit, Status: setup.Fail},
 		{ID: setup.CheckDirs, Status: setup.OK, Arg: "/c", Arg2: "/d"},

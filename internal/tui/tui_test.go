@@ -9,6 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/aldeeyar/deez-review/internal/config"
 	"github.com/aldeeyar/deez-review/internal/i18n"
 	"github.com/aldeeyar/deez-review/internal/runner"
 	"github.com/aldeeyar/deez-review/internal/store"
@@ -21,6 +22,7 @@ func newTestModel(t *testing.T) (*Model, *store.Store) {
 		run:          &runner.Runner{Store: st},
 		s:            i18n.For("ru"),
 		glamourStyle: "dark",
+		settings:     Settings{Config: config.Default(), Saved: config.Default(), Path: "/cfg.json"},
 		spin:         spinner.New(),
 		asking:       map[string]bool{},
 	}
@@ -264,11 +266,11 @@ func TestFormKeysAndSubmittedModel(t *testing.T) {
 }
 
 func TestFormKeepsCustomLastModel(t *testing.T) {
-	f := newForm(i18n.For("en"), "", "claude-opus-4-1")
+	f := newForm(i18n.For("en"), "", "claude", "claude-opus-4-1")
 	if got := f.input().Model; got != "claude-opus-4-1" {
 		t.Fatalf("model = %q, want the custom last-used model", got)
 	}
-	f = newForm(i18n.For("en"), "", "")
+	f = newForm(i18n.For("en"), "", "claude", "")
 	if got := f.input().Model; got != "" {
 		t.Fatalf("model = %q, want agent default", got)
 	}
@@ -312,12 +314,96 @@ func TestFormPrefersConfiguredModel(t *testing.T) {
 	if err := st.Save(r); err != nil {
 		t.Fatal(err)
 	}
-	m.defaultModel = "opus"
+	m.settings.Config.Claude.Model = "opus"
 	send(m, tea.WindowSizeMsg{Width: 120, Height: 40})
 	reviews, _ := st.List()
 	send(m, listMsg{reviews: reviews})
 	send(m, key("n"))
 	if got := m.form.input().Model; got != "opus" {
 		t.Fatalf("form model = %q, want the configured opus", got)
+	}
+}
+
+func TestSettingsSaveAndApply(t *testing.T) {
+	m, st := newTestModel(t)
+	m.s = i18n.For("en")
+	m.settings.Saved = config.Config{Language: "en", Engine: "claude", Claude: config.ClaudeConfig{Agent: "code-reviewer", Model: "opus"}}
+	m.settings.Config = m.settings.Saved
+	var saved []config.Config
+	m.settings.Save = func(c config.Config) error {
+		saved = append(saved, c)
+		return nil
+	}
+	send(m, tea.WindowSizeMsg{Width: 120, Height: 40})
+	send(m, key("s"))
+	if m.screen != screenSettings {
+		t.Fatal("s must open the settings")
+	}
+	if !strings.Contains(ansi.Strip(m.View()), "Review with") {
+		t.Fatal("settings screen not shown")
+	}
+
+	// Engine → codex; the model field now shows codex's (empty) model,
+	// and claude's opus is kept.
+	send(m, tea.KeyMsg{Type: tea.KeyRight})
+	if m.set.engineName() != "codex" || m.set.model.Value() != "" {
+		t.Fatalf("engine %q model %q", m.set.engineName(), m.set.model.Value())
+	}
+	if !strings.Contains(ansi.Strip(m.View()), "Codex always uses the built-in reviewer") {
+		t.Fatal("codex agent note missing")
+	}
+	send(m, key("down"), tea.KeyMsg{Type: tea.KeyRight}) // language → ru
+	send(m, key("down"), key("down"))                    // → model
+	for _, r := range "gpt-x" {
+		send(m, key(string(r)))
+	}
+	send(m, key("enter"))
+
+	want := config.Config{Language: "ru", Engine: "codex", Claude: config.ClaudeConfig{Agent: "code-reviewer", Model: "opus"}, Codex: config.CodexConfig{Model: "gpt-x"}}
+	if len(saved) != 1 || saved[0] != want {
+		t.Fatalf("saved %+v, want %+v", saved, want)
+	}
+	if m.screen != screenList || m.s != i18n.For("ru") || m.settings.Config != want {
+		t.Fatalf("after save: screen %d, cfg %+v", m.screen, m.settings.Config)
+	}
+	if !strings.Contains(ansi.Strip(m.View()), "настройки сохранены") {
+		t.Fatal("list must confirm the save in the new language")
+	}
+
+	// New reviews use codex with its model.
+	addReview(t, st, store.StatusDone, "x")
+	reviews, _ := st.List()
+	send(m, listMsg{reviews: reviews}, key("n"))
+	if in := m.form.input(); in.Engine != "codex" || in.Model != "gpt-x" {
+		t.Fatalf("form input %+v", in)
+	}
+}
+
+func TestSettingsEscKeepsConfig(t *testing.T) {
+	m, _ := newTestModel(t)
+	called := false
+	m.settings.Save = func(config.Config) error { called = true; return nil }
+	send(m, tea.WindowSizeMsg{Width: 120, Height: 40}, key("s"), tea.KeyMsg{Type: tea.KeyRight}, key("esc"))
+	if called || m.screen != screenList || m.settings.Config.Engine != "claude" {
+		t.Fatalf("esc must discard: saved=%v screen=%d cfg=%+v", called, m.screen, m.settings.Config)
+	}
+}
+
+func TestFormIgnoresLastModelOfOtherEngine(t *testing.T) {
+	m, st := newTestModel(t)
+	r := addReview(t, st, store.StatusDone, "x")
+	r.Model = "sonnet" // a claude review
+	if err := st.Save(r); err != nil {
+		t.Fatal(err)
+	}
+	m.settings.Config.Engine = "codex"
+	send(m, tea.WindowSizeMsg{Width: 120, Height: 40})
+	reviews, _ := st.List()
+	send(m, listMsg{reviews: reviews}, key("n"))
+	if in := m.form.input(); in.Engine != "codex" || in.Model != "" {
+		t.Fatalf("form input %+v, want codex with its default model", in)
+	}
+	if !strings.Contains(ansi.Strip(m.View()), "по умолчанию") {
+		t.Fatal("codex default model label missing")
 	}
 }

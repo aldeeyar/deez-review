@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aldeeyar/deez-review/internal/engine"
 	"github.com/aldeeyar/deez-review/internal/gitx"
 	"github.com/aldeeyar/deez-review/internal/store"
 	"github.com/aldeeyar/deez-review/internal/testutil"
@@ -37,7 +38,7 @@ func TestCreateValidates(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := &Runner{Store: store.New(t.TempDir()), Claude: &fakeClaude{}, ReportLanguage: "Russian", Agent: "code-reviewer"}
+			r := &Runner{Store: store.New(t.TempDir()), Engines: only(&fakeClaude{}), ReportLanguage: "Russian", Agent: "code-reviewer"}
 			m, err := r.Create(tt.in)
 			if tt.wantErr {
 				if err == nil {
@@ -61,7 +62,7 @@ func TestCreateValidates(t *testing.T) {
 
 func TestCreateMissingBranchIsTyped(t *testing.T) {
 	repo := repoWithFeature(t)
-	r := &Runner{Store: store.New(t.TempDir()), Claude: &fakeClaude{}}
+	r := &Runner{Store: store.New(t.TempDir()), Engines: only(&fakeClaude{})}
 	_, err := r.Create(NewReview{Repo: repo.Dir, Branch: "nope"})
 	var nf *gitx.BranchNotFoundError
 	if !errors.As(err, &nf) {
@@ -73,7 +74,7 @@ func TestCreateChecksAgent(t *testing.T) {
 	repo := repoWithFeature(t)
 	agentErr := errors.New("no such agent")
 	var checkedRepo string
-	r := &Runner{Store: store.New(t.TempDir()), Claude: &fakeClaude{}, CheckAgent: func(repo string) error {
+	r := &Runner{Store: store.New(t.TempDir()), Engines: only(&fakeClaude{}), CheckAgent: func(repo string) error {
 		checkedRepo = repo
 		return agentErr
 	}}
@@ -103,7 +104,7 @@ func TestRun(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := repoWithFeature(t)
 			repo.Commit("b.go", "package a // unpushed\n") // local ahead: review the local branch
-			r := &Runner{Store: store.New(t.TempDir()), Claude: tt.fake, ReportLanguage: "Russian"}
+			r := &Runner{Store: store.New(t.TempDir()), Engines: only(tt.fake), ReportLanguage: "Russian"}
 			m, err := r.Create(NewReview{Repo: repo.Dir, Branch: "feat", Description: "сделать X", Model: "haiku"})
 			if err != nil {
 				t.Fatal(err)
@@ -149,7 +150,7 @@ func TestRun(t *testing.T) {
 
 func TestRunRejectsSecondWorker(t *testing.T) {
 	repo := repoWithFeature(t)
-	r := &Runner{Store: store.New(t.TempDir()), Claude: &fakeClaude{}}
+	r := &Runner{Store: store.New(t.TempDir()), Engines: only(&fakeClaude{})}
 	m, err := r.Create(NewReview{Repo: repo.Dir, Branch: "feat"})
 	if err != nil {
 		t.Fatal(err)
@@ -161,5 +162,59 @@ func TestRunRejectsSecondWorker(t *testing.T) {
 	defer lock.Close()
 	if _, err := r.Run(context.Background(), m.ID); err == nil {
 		t.Fatal("second worker for the same review must fail")
+	}
+}
+
+func TestCodexReview(t *testing.T) {
+	repo := repoWithFeature(t)
+	claudeFake, codexFake := &fakeClaude{}, &fakeClaude{startSID: "codex-thread"}
+	checked := false
+	r := &Runner{
+		Store:   store.New(t.TempDir()),
+		Engines: map[string]engine.Engine{engine.Claude: claudeFake, engine.Codex: codexFake},
+		Engine:  engine.Codex,
+		Agent:   "code-reviewer",
+		CheckAgent: func(string) error {
+			checked = true
+			return errors.New("claude agent must not be checked for codex")
+		},
+	}
+	m, err := r.Create(NewReview{Repo: repo.Dir, Branch: "feat"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if checked || m.Engine != engine.Codex || m.Agent != "" || m.SessionID != "" {
+		t.Fatalf("codex review created as %+v (agent checked: %v)", m, checked)
+	}
+
+	if _, err := r.Run(context.Background(), m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(claudeFake.startCalls) != 0 || len(codexFake.startCalls) != 1 {
+		t.Fatalf("starts: claude %v, codex %v", claudeFake.startCalls, codexFake.startCalls)
+	}
+	saved, _ := r.Store.Load(m.ID)
+	if saved.SessionID != "codex-thread" || saved.Status != store.StatusDone {
+		t.Fatalf("codex session not saved: %+v", saved)
+	}
+
+	// Follow-ups go to codex, in the session codex reported.
+	if _, err := r.Ask(context.Background(), m.ID, "почему?"); err != nil {
+		t.Fatal(err)
+	}
+	if len(codexFake.resumeCalls) != 1 || codexFake.resumeCalls[0] != "codex-thread" || len(claudeFake.resumeCalls) != 0 {
+		t.Fatalf("resumes: codex %v, claude %v", codexFake.resumeCalls, claudeFake.resumeCalls)
+	}
+}
+
+func TestCreateOverridesEngineAndRejectsUnknown(t *testing.T) {
+	repo := repoWithFeature(t)
+	r := &Runner{Store: store.New(t.TempDir()), Engines: only(&fakeClaude{}), Engine: engine.Codex}
+	m, err := r.Create(NewReview{Repo: repo.Dir, Branch: "feat", Engine: engine.Claude})
+	if err != nil || m.Engine != engine.Claude || m.SessionID == "" {
+		t.Fatalf("override: %+v, %v", m, err)
+	}
+	if _, err := r.Create(NewReview{Repo: repo.Dir, Branch: "feat"}); !errors.Is(err, ErrUnknownEngine) {
+		t.Fatalf("err = %v, want ErrUnknownEngine (codex not registered)", err)
 	}
 }

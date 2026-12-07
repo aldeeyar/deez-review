@@ -7,6 +7,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/aldeeyar/deez-review/internal/engine"
 	"github.com/aldeeyar/deez-review/internal/store"
 )
 
@@ -90,6 +91,8 @@ func (m *Model) updateList(msg tea.Msg) tea.Cmd {
 		l.cursor = max(len(l.items)-1, 0)
 	case "n":
 		return m.openForm()
+	case "s":
+		return m.openSettings()
 	case "r":
 		return m.loadList()
 	case "enter":
@@ -128,7 +131,8 @@ func (m *Model) viewList() string {
 	for i := start; i < end; i++ {
 		it := l.items[i]
 		line := fmt.Sprintf("%s → %s", it.Branch, it.Base)
-		meta := fmt.Sprintf("%-14s %-10s %s", repoName(it.Repo), firstLine(m.modelLabel(it.Model), 10), m.ago(it.CreatedAt))
+		eng := engine.Or(it.Engine)
+		meta := fmt.Sprintf("%-14s %-6s %-12s %s", repoName(it.Repo), eng, firstLine(m.modelLabel(eng, it.Model), 12), m.ago(it.CreatedAt))
 		if it.Description != "" {
 			meta += "  " + firstLine(it.Description, 40)
 		}

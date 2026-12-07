@@ -9,6 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/glamour"
 
+	"github.com/aldeeyar/deez-review/internal/engine"
 	"github.com/aldeeyar/deez-review/internal/i18n"
 	"github.com/aldeeyar/deez-review/internal/store"
 )
@@ -202,7 +203,8 @@ func (m *Model) viewDetail() string {
 	}
 	meta := d.meta
 	head := fmt.Sprintf("%s → %s", meta.Branch, meta.Base)
-	sub := fmt.Sprintf("%s · %s · %s · %s", repoName(meta.Repo), fmt.Sprintf(m.s.HeaderModelF, m.modelLabel(meta.Model)), meta.CreatedAt.Format(m.s.DateFormat), m.statusText(meta.Status))
+	eng := engine.Or(meta.Engine)
+	sub := fmt.Sprintf("%s · %s · %s · %s · %s", repoName(meta.Repo), eng, fmt.Sprintf(m.s.HeaderModelF, m.modelLabel(eng, meta.Model)), meta.CreatedAt.Format(m.s.DateFormat), m.statusText(meta.Status))
 	b.WriteString(truncate(styleTitle.Render(head)+"  "+m.statusIcon(meta.Status)+"  "+styleDim.Render(sub), m.width) + "\n")
 	b.WriteString(styleDim.Render(strings.Repeat("─", m.width)) + "\n")
 	b.WriteString(d.vp.View() + "\n")

@@ -14,7 +14,9 @@ import (
 // BuiltinName is the name of the inline agent.
 const BuiltinName = "deez-review"
 
-const builtinPrompt = `You are a senior engineer reviewing code you did not write. You never edit files, never check out branches and never run commands that change anything.
+// BuiltinPrompt is the built-in reviewer's system prompt; Codex gets it at
+// the start of the review prompt.
+const BuiltinPrompt = `You are a senior engineer reviewing code you did not write. You never edit files, never check out branches and never run commands that change anything.
 
 How to review:
 1. Read the change with the git commands you are given (git diff, git log, git show).
@@ -57,7 +59,7 @@ func builtinJSON() string {
 	b, err := json.Marshal(map[string]any{
 		BuiltinName: map[string]any{
 			"description": "Reviews a git branch for real bugs, missed edge cases and mismatches with the task. Read-only.",
-			"prompt":      builtinPrompt,
+			"prompt":      BuiltinPrompt,
 			"tools":       []string{"Read", "Grep", "Glob", "Bash"},
 		},
 	})

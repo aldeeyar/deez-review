@@ -5,19 +5,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
 
-	"github.com/aldeeyar/deez-review/internal/agent"
+	"github.com/aldeeyar/deez-review/internal/engine"
 )
 
 // AllowedTools are the read-only tools the reviewer may use without asking.
 const AllowedTools = "Read,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git grep:*)"
 
 // ErrSessionNotFound means --resume pointed at a session claude no longer has.
-var ErrSessionNotFound = errors.New("claude session not found")
+var ErrSessionNotFound = engine.ErrSessionNotFound
 
 // Result is the part of `claude -p --output-format json` we use.
 type Result struct {
@@ -30,13 +29,7 @@ type Result struct {
 type runFunc func(ctx context.Context, dir string, args []string) (stdout, stderr []byte, err error)
 
 // Request is one claude call.
-type Request struct {
-	Dir       string     // repository; claude sessions are tied to it
-	SessionID string     // new session ID for Start, existing one for Resume
-	Agent     agent.Spec // reviewing agent
-	Model     string     // "" keeps the agent's model
-	Prompt    string
-}
+type Request = engine.Request
 
 // Client runs claude.
 type Client struct {
@@ -49,13 +42,13 @@ func New() *Client {
 }
 
 // Start runs the prompt in a new session with req.SessionID.
-func (c *Client) Start(ctx context.Context, req Request) (Result, error) {
+func (c *Client) Start(ctx context.Context, req Request) (engine.Result, error) {
 	return c.call(ctx, req, "--session-id")
 }
 
 // Resume continues session req.SessionID. It returns ErrSessionNotFound
 // when claude has no such session.
-func (c *Client) Resume(ctx context.Context, req Request) (Result, error) {
+func (c *Client) Resume(ctx context.Context, req Request) (engine.Result, error) {
 	return c.call(ctx, req, "--resume")
 }
 
@@ -70,12 +63,13 @@ func Args(req Request, sessionFlag string) []string {
 	return append(args, "--", req.Prompt) // --allowedTools is variadic; end flags before the prompt
 }
 
-func (c *Client) call(ctx context.Context, req Request, sessionFlag string) (Result, error) {
+func (c *Client) call(ctx context.Context, req Request, sessionFlag string) (engine.Result, error) {
 	stdout, stderr, runErr := c.run(ctx, req.Dir, Args(req, sessionFlag))
 	if runErr != nil && ctx.Err() != nil {
-		return Result{}, fmt.Errorf("claude: %w", ctx.Err()) // e.g. deadline exceeded
+		return engine.Result{}, fmt.Errorf("claude: %w", ctx.Err()) // e.g. deadline exceeded
 	}
-	return parse(stdout, stderr, runErr)
+	r, err := parse(stdout, stderr, runErr)
+	return engine.Result{Text: r.Result, SessionID: r.SessionID}, err
 }
 
 func parse(stdout, stderr []byte, runErr error) (Result, error) {

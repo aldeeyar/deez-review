@@ -1,4 +1,4 @@
-// Command deez-review reviews git branches with a Claude Code agent and
+// Command deez-review reviews git branches with Claude Code or Codex and
 // lets you ask follow-up questions about each review.
 //
 //	deez-review                               open the TUI
@@ -8,7 +8,8 @@
 //	deez-review version                       print the version
 //	deez-review worker <id>                   internal: run a review in the background
 //
-// Global flag: -lang en|ru overrides the language from the config.
+// Global flags: --lang en|ru and --engine claude|codex override the config
+// for one run.
 package main
 
 import (
@@ -28,7 +29,9 @@ import (
 
 	"github.com/aldeeyar/deez-review/internal/agent"
 	"github.com/aldeeyar/deez-review/internal/claude"
+	"github.com/aldeeyar/deez-review/internal/codex"
 	"github.com/aldeeyar/deez-review/internal/config"
+	"github.com/aldeeyar/deez-review/internal/engine"
 	"github.com/aldeeyar/deez-review/internal/i18n"
 	"github.com/aldeeyar/deez-review/internal/runner"
 	"github.com/aldeeyar/deez-review/internal/setup"
@@ -47,11 +50,12 @@ const usage = `usage:
   deez-review version                      print the version
 
 flags:
-  -m, --model   opus, sonnet, haiku, fable or a full model name
-                (default: "model" in the config, else the agent's model)
+  -m, --model   model name, e.g. opus or sonnet for Claude
+                (default: the engine's model in the config, else the agent's)
+  --engine      claude or codex (default: "engine" in the config)
   --lang        en or ru (default: "language" in the config)
 
-config: %s`
+settings: press s in the TUI, or edit %s`
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
@@ -61,7 +65,11 @@ func main() {
 }
 
 func run(args []string, stdout, stderr io.Writer) error {
-	lang, args, err := extractLang(args)
+	lang, args, err := extractFlag(args, "lang", config.Languages)
+	if err != nil {
+		return err
+	}
+	engineName, args, err := extractFlag(args, "engine", engine.Names)
 	if err != nil {
 		return err
 	}
@@ -70,6 +78,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	env.Language = lang
+	env.Engine = engineName
 
 	sub := ""
 	if len(args) > 0 {
@@ -92,18 +101,26 @@ func run(args []string, stdout, stderr io.Writer) error {
 
 	// First-run output goes to stderr so `deez-review x > report.md`
 	// keeps a clean report.
-	cfg, firstRun, err := loadConfig(env, stderr, sub == "worker")
+	cfg, firstRun, err := loadConfig(env, engineName, stderr, sub)
 	if err != nil {
 		return err
 	}
 	if firstRun && sub == "" {
 		waitForEnter(i18n.For(cfg.Language), stderr) // the TUI would hide the setup output
 	}
+	saved := cfg // what the settings screen edits, without one-off flags
 	if lang != "" {
 		cfg.Language = lang
 	}
+	if engineName != "" {
+		cfg.Engine = engineName
+	}
 	s := i18n.For(cfg.Language)
-	r := newRunner(cfg, env, s)
+	r := &runner.Runner{
+		Store:   store.New(env.DataDir),
+		Engines: map[string]engine.Engine{engine.Claude: claude.New(), engine.Codex: codex.New()},
+	}
+	applyConfig(r, cfg, env)
 
 	switch sub {
 	case "":
@@ -115,7 +132,19 @@ func run(args []string, stdout, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
-		return translate(s, tui.Run(r, s, exe, cwd, cfg.Model))
+		settings := tui.Settings{
+			Config: cfg,
+			Saved:  saved,
+			Path:   env.ConfigPath,
+			Save: func(c config.Config) error {
+				if err := config.Save(env.ConfigPath, c); err != nil {
+					return err
+				}
+				applyConfig(r, c, env)
+				return nil
+			},
+		}
+		return translate(s, tui.Run(r, s, exe, cwd, settings))
 
 	case "worker":
 		if len(args) != 2 {
@@ -145,32 +174,44 @@ func run(args []string, stdout, stderr io.Writer) error {
 			return err
 		}
 		if model == "" {
-			model = cfg.Model
+			model = cfg.Model()
 		}
 		return translate(s, runForeground(r, s, model, pos, stdout, stderr))
 	}
 }
 
 // loadConfig runs the first-run setup when there is no config yet, and
-// otherwise only checks that claude is installed.
-func loadConfig(env setup.Env, out io.Writer, quiet bool) (cfg config.Config, firstRun bool, err error) {
+// otherwise checks that the engine's CLI is installed (engineName overrides
+// the configured engine). The config is returned as stored: one-off flags
+// are applied by the caller.
+func loadConfig(env setup.Env, engineName string, out io.Writer, sub string) (cfg config.Config, firstRun bool, err error) {
 	cfg, exists, err := config.Load(env.ConfigPath)
 	if err != nil {
 		return cfg, false, err
 	}
-	if env.Language != "" {
-		cfg.Language = env.Language
-	}
-	if !exists && !quiet {
+	if !exists && sub != "worker" {
 		cfg, ok := doctor(env, out, true)
 		if !ok {
 			return cfg, true, errors.New("environment check failed")
 		}
 		return cfg, true, nil
 	}
-	if err := setup.ClaudeAvailable(env); err != nil {
+	if sub == "worker" || sub == "ask" {
+		// These continue a saved review with its own engine, which may
+		// differ from the configured one; a missing CLI fails when run.
+		return cfg, false, nil
+	}
+	name := cfg.Engine
+	if engineName != "" {
+		name = engineName
+	}
+	if !setup.EngineAvailable(env, name) {
 		s := i18n.For(cfg.Language)
-		return cfg, false, fmt.Errorf("%s (%s)", s.ClaudeMissing, s.ClaudeMissingRunHint)
+		missing := s.ClaudeMissing
+		if name == engine.Codex {
+			missing = s.CodexMissing
+		}
+		return cfg, false, fmt.Errorf("%s (%s)", missing, s.ClaudeMissingRunHint)
 	}
 	return cfg, false, nil
 }
@@ -185,22 +226,23 @@ func waitForEnter(s *i18n.Strings, out io.Writer) {
 	_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 }
 
-func newRunner(cfg config.Config, env setup.Env, s *i18n.Strings) *runner.Runner {
-	r := &runner.Runner{
-		Store:          store.New(env.DataDir),
-		Claude:         claude.New(),
-		ReportLanguage: s.ReportLanguage,
-		Agent:          cfg.Agent,
-	}
-	if cfg.Agent != "" {
+// applyConfig sets what new reviews use; the TUI calls it again when the
+// settings change.
+func applyConfig(r *runner.Runner, cfg config.Config, env setup.Env) {
+	s := i18n.For(cfg.Language)
+	name := cfg.Agent()
+	r.Engine = cfg.Engine
+	r.ReportLanguage = s.ReportLanguage
+	r.Agent = name
+	r.CheckAgent = nil
+	if name != "" {
 		r.CheckAgent = func(repo string) error {
-			if agent.Exists(cfg.Agent, env.Home, repo) {
+			if agent.Exists(name, env.Home, repo) {
 				return nil
 			}
-			return fmt.Errorf(s.AgentMissingRunErrF, cfg.Agent, repo, env.ConfigPath)
+			return fmt.Errorf(s.AgentMissingRunErrF, name, repo, env.ConfigPath)
 		}
 	}
-	return r
 }
 
 // doctor prints the environment checks and returns the resulting config.
@@ -245,6 +287,14 @@ func checkText(s *i18n.Strings, c setup.Check) string {
 			return s.ClaudeMissing + " (" + c.Arg + ")"
 		}
 		return s.ClaudeMissing
+	case setup.CheckCodex:
+		if c.Status == setup.OK {
+			return fmt.Sprintf(s.CodexOKF, c.Arg)
+		}
+		if c.Arg != "" {
+			return s.CodexMissing + " (" + c.Arg + ")"
+		}
+		return s.CodexMissing
 	case setup.CheckGit:
 		if c.Status == setup.OK {
 			return s.GitOK
@@ -300,10 +350,14 @@ func runForeground(r *runner.Runner, s *i18n.Strings, model string, args []strin
 		return err
 	}
 	modelName := m.Model
-	if modelName == "" {
+	switch {
+	case modelName != "":
+	case m.Engine == engine.Codex:
+		modelName = s.ModelDefault
+	default:
 		modelName = s.ModelFromAgent
 	}
-	fmt.Fprintf(stderr, s.CLIStartingF, m.Branch, m.Base, modelName, m.ID)
+	fmt.Fprintf(stderr, s.CLIStartingF, m.Branch, m.Base, m.Engine, modelName, m.ID)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -325,30 +379,31 @@ func translate(s *i18n.Strings, err error) error {
 	return errors.New(s.Error(err))
 }
 
-// extractLang pulls --lang/-lang (anywhere) out of args.
-func extractLang(args []string) (string, []string, error) {
-	var lang string
+// extractFlag pulls --name/-name (anywhere) out of args and checks its
+// value against allowed.
+func extractFlag(args []string, name string, allowed []string) (string, []string, error) {
+	var value string
 	rest := make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
-		case a == "-lang" || a == "--lang":
+		case a == "-"+name || a == "--"+name:
 			if i+1 >= len(args) {
-				return "", nil, fmt.Errorf("%s needs a value (%s)", a, strings.Join(config.Languages, ", "))
+				return "", nil, fmt.Errorf("%s needs a value (%s)", a, strings.Join(allowed, ", "))
 			}
 			i++
-			lang = args[i]
-		case strings.HasPrefix(a, "-lang=") || strings.HasPrefix(a, "--lang="):
-			_, lang, _ = strings.Cut(a, "=")
+			value = args[i]
+		case strings.HasPrefix(a, "-"+name+"=") || strings.HasPrefix(a, "--"+name+"="):
+			_, value, _ = strings.Cut(a, "=")
 		default:
 			rest = append(rest, a)
 			continue
 		}
-		if !slices.Contains(config.Languages, lang) {
-			return "", nil, fmt.Errorf("language %q is not supported (use %s)", lang, strings.Join(config.Languages, ", "))
+		if !slices.Contains(allowed, value) {
+			return "", nil, fmt.Errorf("%s %q is not supported (use %s)", name, value, strings.Join(allowed, ", "))
 		}
 	}
-	return lang, rest, nil
+	return value, rest, nil
 }
 
 // parseReviewArgs pulls -m/--model (before or after the branch) out of args

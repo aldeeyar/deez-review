@@ -1,5 +1,5 @@
 // Package tui is the interactive front end: a list of reviews, a form to
-// start one and a review screen with a follow-up chat.
+// start one, a review screen with a follow-up chat, and the settings.
 package tui
 
 import (
@@ -10,6 +10,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/aldeeyar/deez-review/internal/config"
+	"github.com/aldeeyar/deez-review/internal/engine"
 	"github.com/aldeeyar/deez-review/internal/gitx"
 	"github.com/aldeeyar/deez-review/internal/i18n"
 	"github.com/aldeeyar/deez-review/internal/runner"
@@ -24,13 +26,23 @@ const (
 	screenList screen = iota
 	screenForm
 	screenDetail
+	screenSettings
 )
+
+// Settings is the configuration the TUI shows and edits.
+type Settings struct {
+	Config config.Config // in effect for this run (including --lang/--engine)
+	Saved  config.Config // as stored; the settings screen starts from it
+	Path   string        // config file, shown after saving
+	// Save stores the config and applies it to the runner.
+	Save func(config.Config) error
+}
 
 // Model is the root Bubble Tea model.
 type Model struct {
 	run          *runner.Runner
 	s            *i18n.Strings
-	defaultModel string // from the config; used when there is no previous review
+	settings     Settings
 	exe          string // path to this binary, used to start workers
 	curRepo      string // git toplevel of the cwd, "" if not in a repo
 	glamourStyle string
@@ -44,10 +56,11 @@ type Model struct {
 	list   listState
 	form   formState
 	detail detailState
+	set    settingsState
 }
 
 // Run starts the TUI.
-func Run(r *runner.Runner, s *i18n.Strings, exe, cwd, defaultModel string) error {
+func Run(r *runner.Runner, s *i18n.Strings, exe, cwd string, settings Settings) error {
 	style := "light"
 	if lipgloss.HasDarkBackground() {
 		style = "dark"
@@ -61,7 +74,7 @@ func Run(r *runner.Runner, s *i18n.Strings, exe, cwd, defaultModel string) error
 	m := &Model{
 		run:          r,
 		s:            s,
-		defaultModel: defaultModel,
+		settings:     settings,
 		exe:          exe,
 		curRepo:      curRepo,
 		glamourStyle: style,
@@ -123,6 +136,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.form.resize(m.width)
 		case screenDetail:
 			m.detail.resize(m)
+		case screenSettings:
+			m.set.resize(m.width)
 		}
 		return m, nil
 
@@ -187,6 +202,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.updateForm(msg)
 	case screenDetail:
 		return m, m.updateDetail(msg)
+	case screenSettings:
+		return m, m.updateSettings(msg)
 	default:
 		return m, m.updateList(msg)
 	}
@@ -205,13 +222,15 @@ func (m *Model) View() string {
 		return m.viewForm()
 	case screenDetail:
 		return m.viewDetail()
+	case screenSettings:
+		return m.viewSettings()
 	default:
 		return m.viewList()
 	}
 }
 
 // quit exits, first asking for confirmation if a question is in flight:
-// its answer would be lost because claude runs inside this process.
+// its answer would be lost because the engine runs inside this process.
 func (m *Model) quit() tea.Cmd {
 	if len(m.asking) == 0 {
 		return tea.Quit
@@ -233,12 +252,16 @@ func (m *Model) openList() tea.Cmd {
 
 func (m *Model) openForm() tea.Cmd {
 	m.screen = screenForm
-	// The configured model wins; without one, repeat the last review's.
-	model := m.defaultModel
+	// The configured model wins; without one, repeat the last review's
+	// if it used the same engine.
+	eng := engine.Or(m.settings.Config.Engine)
+	model := m.settings.Config.Model()
 	if model == "" && len(m.list.items) > 0 {
-		model = m.list.items[0].Model // list is newest first
+		if last := m.list.items[0]; engine.Or(last.Engine) == eng { // list is newest first
+			model = last.Model
+		}
 	}
-	m.form = newForm(m.s, m.curRepo, model)
+	m.form = newForm(m.s, m.curRepo, eng, model)
 	m.form.resize(m.width)
 	return m.form.focusCmd()
 }

@@ -1,4 +1,4 @@
-// Package runner ties the store, git and claude together: it creates
+// Package runner ties the store, git and the review engines together: it creates
 // reviews, runs them (in the background or foreground) and answers
 // follow-up questions.
 package runner
@@ -16,7 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aldeeyar/deez-review/internal/agent"
-	"github.com/aldeeyar/deez-review/internal/claude"
+	"github.com/aldeeyar/deez-review/internal/engine"
 	"github.com/aldeeyar/deez-review/internal/gitx"
 	"github.com/aldeeyar/deez-review/internal/store"
 )
@@ -33,11 +33,8 @@ var (
 	ErrEmptyQuestion = errors.New("empty question")
 )
 
-// Claude is the part of claude.Client the runner uses.
-type Claude interface {
-	Start(ctx context.Context, req claude.Request) (claude.Result, error)
-	Resume(ctx context.Context, req claude.Request) (claude.Result, error)
-}
+// ErrUnknownEngine means a review names an engine this build cannot run.
+var ErrUnknownEngine = errors.New("unknown engine")
 
 // NewReview is the input for Create.
 type NewReview struct {
@@ -46,19 +43,24 @@ type NewReview struct {
 	Base        string // "" = origin's default branch
 	Description string
 	Model       string // "" = the agent's model
+	Engine      string // "" = Runner.Engine
 }
 
 // Runner runs reviews.
 type Runner struct {
-	Store  *store.Store
-	Claude Claude
+	Store *store.Store
+	// Engines run reviews, by name (engine.Claude, engine.Codex).
+	Engines map[string]engine.Engine
+	// Engine is the engine for new reviews ("" = engine.Claude).
+	Engine string
 	// ReportLanguage is the language name new reviews are written in
 	// ("" = English).
 	ReportLanguage string
-	// Agent is the configured agent name for new reviews ("" = built-in).
+	// Agent is the configured Claude agent for new reviews ("" = built-in).
+	// Codex reviews always use the built-in reviewer.
 	Agent string
-	// CheckAgent, if set, validates the reviewing agent for a repository
-	// before a review is created.
+	// CheckAgent, if set, validates the Claude agent for a repository
+	// before a Claude review is created.
 	CheckAgent func(repo string) error
 }
 
@@ -79,7 +81,15 @@ func (r *Runner) Create(in NewReview) (*store.Meta, error) {
 	if err := resolveBoth(repo, branch, base); err != nil {
 		return nil, err
 	}
-	if r.CheckAgent != nil {
+	eng := engine.Or(firstNonEmpty(in.Engine, r.Engine))
+	if _, err := r.engine(eng); err != nil {
+		return nil, err
+	}
+	agentName, sessionID := "", ""
+	if eng == engine.Claude {
+		agentName, sessionID = r.Agent, uuid.NewString() // claude takes our session ID
+	}
+	if eng == engine.Claude && r.CheckAgent != nil {
 		if err := r.CheckAgent(repo); err != nil {
 			return nil, err
 		}
@@ -96,8 +106,9 @@ func (r *Runner) Create(in NewReview) (*store.Meta, error) {
 		Description: strings.TrimSpace(in.Description),
 		Model:       strings.TrimSpace(in.Model),
 		Language:    lang,
-		Agent:       r.Agent,
-		SessionID:   uuid.NewString(),
+		Agent:       agentName,
+		Engine:      eng,
+		SessionID:   sessionID, // codex picks its own; saved after the review
 	}
 	if err := r.Store.Create(m); err != nil {
 		return nil, err
@@ -202,14 +213,37 @@ func (r *Runner) review(ctx context.Context, m *store.Meta) error {
 
 	ctx, cancel := context.WithTimeout(ctx, reviewTimeout)
 	defer cancel()
-	res, err := r.Claude.Start(ctx, request(m, m.SessionID, ReviewPrompt(branchRef, baseRef, m.Description, m.Language)))
+	eng, err := r.engine(m.Engine)
 	if err != nil {
 		return err
 	}
-	if err := r.Store.WriteReport(m.ID, res.Result); err != nil {
+	res, err := eng.Start(ctx, request(m, m.SessionID, ReviewPrompt(branchRef, baseRef, m.Description, m.Language)))
+	if err != nil {
 		return err
 	}
-	return nil
+	if res.SessionID != "" && res.SessionID != m.SessionID {
+		m.SessionID = res.SessionID
+		if err := r.Store.Save(m); err != nil {
+			return err
+		}
+	}
+	return r.Store.WriteReport(m.ID, res.Text)
+}
+
+// engine returns the engine that runs review m (or a new review).
+func (r *Runner) engine(name string) (engine.Engine, error) {
+	name = engine.Or(name)
+	if e, ok := r.Engines[name]; ok && e != nil {
+		return e, nil
+	}
+	return nil, fmt.Errorf("%w %q", ErrUnknownEngine, name)
+}
+
+func firstNonEmpty(a, b string) string {
+	if strings.TrimSpace(a) != "" {
+		return a
+	}
+	return b
 }
 
 // Ask sends a follow-up question in the review's session and records both
@@ -246,13 +280,22 @@ func (r *Runner) ask(ctx context.Context, m *store.Meta, question string) (strin
 	ctx, cancel := context.WithTimeout(ctx, askTimeout)
 	defer cancel()
 
-	res, err := r.Claude.Resume(ctx, request(m, m.SessionID, question))
-	if errors.Is(err, claude.ErrSessionNotFound) {
+	eng, err := r.engine(m.Engine)
+	if err != nil {
+		return "", err
+	}
+	var res engine.Result
+	if m.SessionID == "" {
+		err = engine.ErrSessionNotFound // codex never reported its session
+	} else {
+		res, err = eng.Resume(ctx, request(m, m.SessionID, question))
+	}
+	if errors.Is(err, engine.ErrSessionNotFound) {
 		report, rerr := r.Store.Report(m.ID)
 		if rerr != nil {
 			return "", rerr
 		}
-		res, err = r.Claude.Start(ctx, request(m, uuid.NewString(), FollowupPrompt(m, report, question)))
+		res, err = eng.Start(ctx, request(m, uuid.NewString(), FollowupPrompt(m, report, question)))
 	}
 	if err != nil {
 		return "", err
@@ -261,16 +304,16 @@ func (r *Runner) ask(ctx context.Context, m *store.Meta, question string) (strin
 		m.SessionID = res.SessionID
 		if err := r.Store.Save(m); err != nil {
 			// Keep the answer; only the next question may lose context.
-			fmt.Fprintf(os.Stderr, "review: save session id: %v\n", err)
+			fmt.Fprintf(os.Stderr, "deez-review: save session id: %v\n", err)
 		}
 	}
-	return res.Result, nil
+	return res.Text, nil
 }
 
-// request is a claude call for review m, with the review's own agent and
+// request is an engine call for review m, with the review's own agent and
 // model so follow-ups match the original review.
-func request(m *store.Meta, sessionID, prompt string) claude.Request {
-	return claude.Request{
+func request(m *store.Meta, sessionID, prompt string) engine.Request {
+	return engine.Request{
 		Dir:       m.Repo,
 		SessionID: sessionID,
 		Agent:     agent.Resolve(m.Agent),

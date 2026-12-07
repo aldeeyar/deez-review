@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/aldeeyar/deez-review/internal/engine"
 	"github.com/aldeeyar/deez-review/internal/gitx"
 	"github.com/aldeeyar/deez-review/internal/i18n"
 	"github.com/aldeeyar/deez-review/internal/runner"
@@ -29,11 +30,23 @@ func fieldLabels(s *i18n.Strings) [fieldCount]string {
 	return [fieldCount]string{s.FieldRepo, s.FieldBranch, s.FieldBase, s.FieldModel, s.FieldDesc}
 }
 
-// modelChoices are the models offered in the form; "" keeps the model set
-// in the reviewing agent's definition.
+// modelChoices are the Claude models offered in the form; "" keeps the
+// model set in the reviewing agent's definition.
 var modelChoices = []string{"", "opus", "sonnet", "haiku", "fable"}
 
+// codexModelChoices: codex model names change often, so only its default
+// is offered; a model from the settings or the last review is added.
+var codexModelChoices = []string{""}
+
+func modelChoicesFor(eng string) []string {
+	if eng == engine.Codex {
+		return codexModelChoices
+	}
+	return modelChoices
+}
+
 type formState struct {
+	engine  string
 	inputs  [fieldModel]textinput.Model // text fields: repo, branch, base
 	choices []string                    // modelChoices plus a custom last-used model
 	model   int                         // index into choices
@@ -45,8 +58,8 @@ type formState struct {
 
 // newForm prefills the current repo, its default branch and the model of
 // the last review, so repeated reviews need only a branch name.
-func newForm(s *i18n.Strings, curRepo, lastModel string) formState {
-	var f formState
+func newForm(s *i18n.Strings, curRepo, eng, lastModel string) formState {
+	f := formState{engine: engine.Or(eng)}
 	for i := range f.inputs {
 		ti := textinput.New()
 		ti.Prompt = ""
@@ -60,7 +73,7 @@ func newForm(s *i18n.Strings, curRepo, lastModel string) formState {
 		base = gitx.DefaultBase(curRepo)
 	}
 	f.inputs[fieldBase].SetValue(base)
-	f.choices = slices.Clone(modelChoices)
+	f.choices = slices.Clone(modelChoicesFor(f.engine))
 	if !slices.Contains(f.choices, lastModel) {
 		f.choices = append(f.choices, lastModel) // e.g. a full name given with review -m
 	}
@@ -163,6 +176,7 @@ func (f *formState) input() runner.NewReview {
 		Base:        f.inputs[fieldBase].Value(),
 		Description: f.desc.Value(),
 		Model:       f.choices[f.model],
+		Engine:      f.engine,
 	}
 }
 
@@ -195,7 +209,7 @@ func (m *Model) submitForm() tea.Cmd {
 func (m *Model) viewForm() string {
 	f := &m.form
 	var b strings.Builder
-	b.WriteString(styleTitle.Render(m.s.FormTitle) + "\n\n")
+	b.WriteString(styleTitle.Render(m.s.FormTitle) + styleDim.Render(" · "+f.engine) + "\n\n")
 	labels := fieldLabels(m.s)
 	for i := range fieldCount {
 		label := labels[i]
@@ -241,7 +255,7 @@ func (m *Model) viewModelChoices() string {
 	f := &m.form
 	parts := make([]string, len(f.choices))
 	for i, c := range f.choices {
-		label := m.modelLabel(c)
+		label := m.modelLabel(f.engine, c)
 		switch {
 		case i == f.model && f.focus == fieldModel:
 			parts[i] = styleSelected.Render("‹" + label + "›")

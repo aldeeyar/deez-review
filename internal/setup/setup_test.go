@@ -68,7 +68,7 @@ func TestDoctorFreshEnvironment(t *testing.T) {
 		}
 	}
 	saved, exists, err := config.Load(e.ConfigPath)
-	if err != nil || !exists || saved != cfg || cfg.Agent != "" || cfg.Language != "en" {
+	if err != nil || !exists || saved != cfg || cfg.Claude.Agent != "" || cfg.Language != "en" {
 		t.Fatalf("config = %+v exists=%v err=%v", saved, exists, err)
 	}
 	if c := find(checks, CheckConfig); c == nil || !c.Created {
@@ -133,7 +133,7 @@ func TestDoctorDetectsCodeReviewer(t *testing.T) {
 	}
 	e.Language = "ru"
 	cfg, checks, ok := Doctor(e.Env)
-	if !ok || cfg.Agent != DetectedAgent || cfg.Language != "ru" {
+	if !ok || cfg.Claude.Agent != DetectedAgent || cfg.Language != "ru" {
 		t.Fatalf("cfg = %+v ok=%v", cfg, ok)
 	}
 	if c := find(checks, CheckAgent); c == nil || !c.Detected {
@@ -143,7 +143,7 @@ func TestDoctorDetectsCodeReviewer(t *testing.T) {
 
 func TestDoctorWarnsOnMissingConfiguredAgent(t *testing.T) {
 	e := newEnv(t, "claude", "git")
-	if err := config.Save(e.ConfigPath, config.Config{Language: "en", Agent: "ghost"}); err != nil {
+	if err := config.Save(e.ConfigPath, config.Config{Language: "en", Engine: "claude", Claude: config.ClaudeConfig{Agent: "ghost"}}); err != nil {
 		t.Fatal(err)
 	}
 	_, checks, ok := Doctor(e.Env)
@@ -204,12 +204,50 @@ func TestDoctorWarnsWhenBinaryNotInPath(t *testing.T) {
 	}
 }
 
-func TestClaudeAvailable(t *testing.T) {
-	if err := ClaudeAvailable(newEnv(t, "claude").Env); err != nil {
+func TestEngineAvailable(t *testing.T) {
+	e := newEnv(t, "codex").Env
+	if EngineAvailable(e, "claude") || EngineAvailable(e, "") {
+		t.Fatal("claude reported available without the binary")
+	}
+	if !EngineAvailable(e, "codex") {
+		t.Fatal("codex not found")
+	}
+}
+
+func TestDoctorPicksCodexWhenOnlyCodex(t *testing.T) {
+	e := newEnv(t, "codex", "git")
+	if err := os.MkdirAll(filepath.Join(e.Home, ".claude", "agents"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := ClaudeAvailable(newEnv(t).Env); !errors.Is(err, ErrClaudeMissing) {
-		t.Fatalf("err = %v", err)
+	if err := os.WriteFile(filepath.Join(e.Home, ".claude", "agents", "code-reviewer.md"), []byte("---\nname: code-reviewer\n---\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, checks, ok := Doctor(e.Env)
+	if !ok || cfg.Engine != "codex" || cfg.Claude.Agent != "" {
+		t.Fatalf("ok=%v cfg=%+v checks=%+v", ok, cfg, checks)
+	}
+	if c := find(checks, CheckCodex); c == nil || c.Status != OK {
+		t.Fatalf("codex check: %+v", c)
+	}
+	if find(checks, CheckClaude) != nil {
+		t.Fatal("missing claude must not be reported when codex is selected")
+	}
+}
+
+func TestDoctorSelectedEngineMissing(t *testing.T) {
+	e := newEnv(t, "claude", "git")
+	if err := config.Save(e.ConfigPath, config.Config{Language: "en", Engine: "codex"}); err != nil {
+		t.Fatal(err)
+	}
+	_, checks, ok := Doctor(e.Env)
+	if ok {
+		t.Fatal("doctor must fail without the selected engine")
+	}
+	if c := find(checks, CheckCodex); c == nil || c.Status != Fail {
+		t.Fatalf("codex check: %+v", c)
+	}
+	if c := find(checks, CheckClaude); c == nil || c.Status != OK {
+		t.Fatalf("installed claude should be listed: %+v", c)
 	}
 }
 
@@ -300,5 +338,27 @@ func TestBinaryReachableThroughSymlink(t *testing.T) {
 	}
 	if _, checks, _ := Doctor(e.Env); find(checks, CheckPath) != nil {
 		t.Fatal("binary reachable through a PATH symlink must not warn")
+	}
+}
+
+func TestDoctorEngineFlag(t *testing.T) {
+	e := newEnv(t, "claude", "codex", "git")
+	e.Engine = "codex"
+	cfg, checks, ok := Doctor(e.Env)
+	if !ok || cfg.Engine != "codex" || checks[0].ID != CheckCodex {
+		t.Fatalf("first run with --engine codex: ok=%v cfg=%+v first=%+v", ok, cfg, checks[0])
+	}
+
+	// An existing config is checked against the flag but not changed.
+	e2 := newEnv(t, "claude", "git")
+	if err := config.Save(e2.ConfigPath, config.Config{Language: "en", Engine: "claude"}); err != nil {
+		t.Fatal(err)
+	}
+	e2.Engine = "codex"
+	if _, _, ok := Doctor(e2.Env); ok {
+		t.Fatal("--engine codex without codex must fail")
+	}
+	if saved, _, _ := config.Load(e2.ConfigPath); saved.Engine != "claude" {
+		t.Fatalf("config changed to %q", saved.Engine)
 	}
 }
