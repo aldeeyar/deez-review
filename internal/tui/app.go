@@ -136,8 +136,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.form.resize(m.width)
 		case screenDetail:
 			m.detail.resize(m)
-		case screenSettings:
-			m.set.resize(m.width)
 		}
 		return m, nil
 

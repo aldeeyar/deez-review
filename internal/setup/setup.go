@@ -193,28 +193,30 @@ func Doctor(env Env) (cfg config.Config, checks []Check, ok bool) {
 			cfg.Language = env.Language
 		}
 		if cfg.Engine == engine.Claude && agent.Exists(DetectedAgent, env.Home, "") {
-			cfg.Claude.Agent, detected = DetectedAgent, true
+			cfg.Claude.Agents, detected = []string{DetectedAgent}, true
 		}
 		if err := config.Save(env.ConfigPath, cfg); err != nil {
 			add(Check{ID: CheckConfig, Status: Fail, Arg: err.Error()})
 		} else {
 			add(Check{ID: CheckConfig, Status: OK, Arg: env.ConfigPath, Created: true})
 			if detected {
-				add(Check{ID: CheckAgent, Status: OK, Arg: cfg.Claude.Agent, Detected: true})
+				add(Check{ID: CheckAgent, Status: OK, Arg: DetectedAgent, Detected: true})
 			}
 		}
 	}
 
-	// 5. Agent (unless just detected above). Codex always uses the
-	// built-in reviewer.
+	// 5. Agents (unless just detected above). Codex and merged agents
+	// read agent files, so a plugin agent works only alone with Claude.
 	if !slices.ContainsFunc(checks, func(c Check) bool { return c.ID == CheckAgent }) {
-		switch name := cfg.Agent(); {
-		case name == "":
+		names := cfg.Agents()
+		filesOnly := cfg.Engine == engine.Codex || len(names) > 1
+		switch bad, _ := agent.Check(names, filesOnly, env.Home, ""); {
+		case len(names) == 0:
 			add(Check{ID: CheckAgent, Status: OK})
-		case agent.Exists(name, env.Home, ""):
-			add(Check{ID: CheckAgent, Status: OK, Arg: name})
+		case bad != "":
+			add(Check{ID: CheckAgent, Status: Warn, Arg: bad})
 		default:
-			add(Check{ID: CheckAgent, Status: Warn, Arg: name})
+			add(Check{ID: CheckAgent, Status: OK, Arg: strings.Join(names, ", ")})
 		}
 	}
 

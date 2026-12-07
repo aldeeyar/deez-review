@@ -99,6 +99,11 @@ func TestArgs(t *testing.T) {
 		t.Fatalf("start prompt must be the reviewer instructions then the prompt: %q", p)
 	}
 
+	custom := StartArgs(engine.Request{Instructions: "My reviewer.", Prompt: "go"})
+	if p := custom[len(custom)-1]; !strings.HasPrefix(p, "My reviewer.") || strings.Contains(p, agent.BuiltinPrompt) {
+		t.Fatalf("custom instructions not used: %q", p)
+	}
+
 	resume := ResumeArgs(engine.Request{SessionID: "t-1", Prompt: "why?"})
 	want := []string{"exec", "resume", "--json", "-c", `sandbox_mode="read-only"`, "--", "t-1", "why?"}
 	if !slices.Equal(resume, want) {

@@ -4,12 +4,15 @@
 package runner
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -56,11 +59,16 @@ type Runner struct {
 	// ReportLanguage is the language name new reviews are written in
 	// ("" = English).
 	ReportLanguage string
-	// Agent is the configured Claude agent for new reviews ("" = built-in).
-	// Codex reviews always use the built-in reviewer.
-	Agent string
-	// CheckAgent, if set, validates the Claude agent for a repository
-	// before a Claude review is created.
+	// Agents are the configured agents of Engine for new reviews (none =
+	// built-in). Codex follows their instructions.
+	Agents []string
+	// Strategy is how several agents work: agent.StrategyMerge or
+	// agent.StrategyParallel ("" = merge).
+	Strategy string
+	// Home is the user's home, where ~/.claude/agents is.
+	Home string
+	// CheckAgent, if set, validates Agents for a repository before a
+	// review with Engine is created.
 	CheckAgent func(repo string) error
 }
 
@@ -85,11 +93,22 @@ func (r *Runner) Create(in NewReview) (*store.Meta, error) {
 	if _, err := r.engine(eng); err != nil {
 		return nil, err
 	}
-	agentName, sessionID := "", ""
-	if eng == engine.Claude {
-		agentName, sessionID = r.Agent, uuid.NewString() // claude takes our session ID
+	// The configured agent belongs to the configured engine; another
+	// engine given for this review gets its built-in reviewer.
+	configured := eng == engine.Or(r.Engine)
+	var agents []string
+	strategy := ""
+	if configured {
+		agents = slices.Clone(r.Agents)
 	}
-	if eng == engine.Claude && r.CheckAgent != nil {
+	if len(agents) > 1 {
+		strategy = cmp.Or(r.Strategy, agent.StrategyMerge)
+	}
+	sessionID := ""
+	if eng == engine.Claude && strategy != agent.StrategyParallel {
+		sessionID = uuid.NewString() // claude takes our session ID
+	}
+	if configured && r.CheckAgent != nil {
 		if err := r.CheckAgent(repo); err != nil {
 			return nil, err
 		}
@@ -106,9 +125,12 @@ func (r *Runner) Create(in NewReview) (*store.Meta, error) {
 		Description: strings.TrimSpace(in.Description),
 		Model:       strings.TrimSpace(in.Model),
 		Language:    lang,
-		Agent:       agentName,
+		Agents:      agents,
+		Strategy:    strategy,
 		Engine:      eng,
-		SessionID:   sessionID, // codex picks its own; saved after the review
+		// Codex picks its own and it is saved after the review; a parallel
+		// review has one per agent, so follow-ups start a fresh session.
+		SessionID: sessionID,
 	}
 	if err := r.Store.Create(m); err != nil {
 		return nil, err
@@ -217,7 +239,19 @@ func (r *Runner) review(ctx context.Context, m *store.Meta) error {
 	if err != nil {
 		return err
 	}
-	res, err := eng.Start(ctx, request(m, m.SessionID, ReviewPrompt(branchRef, baseRef, m.Description, m.Language)))
+	prompt := ReviewPrompt(branchRef, baseRef, m.Description, m.Language)
+	if m.Strategy == agent.StrategyParallel && len(m.Agents) > 1 {
+		report, err := r.reviewParallel(ctx, eng, m, prompt)
+		if err != nil {
+			return err
+		}
+		return r.Store.WriteReport(m.ID, report)
+	}
+	req, err := r.request(m, m.SessionID, prompt, m.Agents)
+	if err != nil {
+		return err
+	}
+	res, err := eng.Start(ctx, req)
 	if err != nil {
 		return err
 	}
@@ -228,6 +262,56 @@ func (r *Runner) review(ctx context.Context, m *store.Meta) error {
 		}
 	}
 	return r.Store.WriteReport(m.ID, res.Text)
+}
+
+// reviewParallel runs each agent in its own session at the same time and
+// joins their reports, one section per agent. It fails only if every
+// agent failed.
+func (r *Runner) reviewParallel(ctx context.Context, eng engine.Engine, m *store.Meta, prompt string) (string, error) {
+	type out struct {
+		text string
+		err  error
+	}
+	outs := make([]out, len(m.Agents))
+	var wg sync.WaitGroup
+	for i, name := range m.Agents {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sid := ""
+			if engine.Or(m.Engine) == engine.Claude {
+				sid = uuid.NewString()
+			}
+			req, err := r.request(m, sid, prompt, []string{name})
+			if err == nil {
+				var res engine.Result
+				res, err = eng.Start(ctx, req)
+				outs[i] = out{text: res.Text, err: err}
+				return
+			}
+			outs[i] = out{err: err}
+		}()
+	}
+	wg.Wait()
+
+	var b strings.Builder
+	var errs []error
+	for i, name := range m.Agents {
+		if i > 0 {
+			b.WriteString("\n\n")
+		}
+		fmt.Fprintf(&b, "## %s\n\n", name)
+		if outs[i].err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", name, outs[i].err))
+			fmt.Fprintf(&b, "**Error:** %s", outs[i].err)
+			continue
+		}
+		b.WriteString(strings.TrimSpace(outs[i].text))
+	}
+	if len(errs) == len(m.Agents) {
+		return "", errors.Join(errs...)
+	}
+	return b.String(), nil
 }
 
 // engine returns the engine that runs review m (or a new review).
@@ -286,16 +370,25 @@ func (r *Runner) ask(ctx context.Context, m *store.Meta, question string) (strin
 	}
 	var res engine.Result
 	if m.SessionID == "" {
-		err = engine.ErrSessionNotFound // codex never reported its session
+		// A parallel review has no single session, and codex may not
+		// have reported its one.
+		err = engine.ErrSessionNotFound
 	} else {
-		res, err = eng.Resume(ctx, request(m, m.SessionID, question))
+		// Inline agents are not stored in the claude session: pass them
+		// again. If an agent file is gone, the built-in one stands in.
+		req, _ := r.request(m, m.SessionID, question, m.Agents)
+		res, err = eng.Resume(ctx, req)
 	}
 	if errors.Is(err, engine.ErrSessionNotFound) {
 		report, rerr := r.Store.Report(m.ID)
 		if rerr != nil {
 			return "", rerr
 		}
-		res, err = eng.Start(ctx, request(m, uuid.NewString(), FollowupPrompt(m, report, question)))
+		// All agents merged, so the new session knows every role; if an
+		// agent file is gone, the built-in reviewer answers rather than
+		// nobody: the report carries the findings.
+		req, _ := r.request(m, uuid.NewString(), FollowupPrompt(m, report, question), m.Agents)
+		res, err = eng.Start(ctx, req)
 	}
 	if err != nil {
 		return "", err
@@ -310,14 +403,23 @@ func (r *Runner) ask(ctx context.Context, m *store.Meta, question string) (strin
 	return res.Text, nil
 }
 
-// request is an engine call for review m, with the review's own agent and
-// model so follow-ups match the original review.
-func request(m *store.Meta, sessionID, prompt string) engine.Request {
-	return engine.Request{
+// request is a call for review m with agents (merged if several) and the
+// review's model, so follow-ups match the original review. Claude gets an
+// agent; codex gets the agents' instructions. On error the request is
+// still usable, with the built-in reviewer.
+func (r *Runner) request(m *store.Meta, sessionID, prompt string, agents []string) (engine.Request, error) {
+	req := engine.Request{
 		Dir:       m.Repo,
 		SessionID: sessionID,
-		Agent:     agent.Resolve(m.Agent),
+		Agent:     agent.Resolve(""),
 		Model:     m.Model,
 		Prompt:    prompt,
 	}
+	var err error
+	if engine.Or(m.Engine) == engine.Codex {
+		req.Instructions, err = agent.InstructionsFor(agents, r.Home, m.Repo)
+	} else {
+		req.Agent, err = agent.SpecFor(agents, r.Home, m.Repo)
+	}
+	return req, err
 }

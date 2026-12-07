@@ -3,9 +3,14 @@ package runner
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/aldeeyar/deez-review/internal/agent"
 	"github.com/aldeeyar/deez-review/internal/engine"
 	"github.com/aldeeyar/deez-review/internal/gitx"
 	"github.com/aldeeyar/deez-review/internal/store"
@@ -38,7 +43,7 @@ func TestCreateValidates(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := &Runner{Store: store.New(t.TempDir()), Engines: only(&fakeClaude{}), ReportLanguage: "Russian", Agent: "code-reviewer"}
+			r := &Runner{Store: store.New(t.TempDir()), Engines: only(&fakeClaude{}), ReportLanguage: "Russian", Agents: []string{"code-reviewer"}}
 			m, err := r.Create(tt.in)
 			if tt.wantErr {
 				if err == nil {
@@ -53,7 +58,7 @@ func TestCreateValidates(t *testing.T) {
 				t.Fatal(err)
 			}
 			if m.Base != "main" || m.Branch != "feat" || m.SessionID == "" ||
-				m.Language != "Russian" || m.Agent != "code-reviewer" || m.Status != store.StatusRunning {
+				m.Language != "Russian" || !slices.Equal(m.Agents, []string{"code-reviewer"}) || m.Status != store.StatusRunning {
 				t.Fatalf("unexpected meta: %+v", m)
 			}
 		})
@@ -168,22 +173,28 @@ func TestRunRejectsSecondWorker(t *testing.T) {
 func TestCodexReview(t *testing.T) {
 	repo := repoWithFeature(t)
 	claudeFake, codexFake := &fakeClaude{}, &fakeClaude{startSID: "codex-thread"}
+	home := t.TempDir()
+	agentFile := filepath.Join(home, ".claude", "agents", "rev.md")
+	if err := os.MkdirAll(filepath.Dir(agentFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(agentFile, []byte("---\nname: code-reviewer\n---\nBe strict."), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	checked := false
 	r := &Runner{
-		Store:   store.New(t.TempDir()),
-		Engines: map[string]engine.Engine{engine.Claude: claudeFake, engine.Codex: codexFake},
-		Engine:  engine.Codex,
-		Agent:   "code-reviewer",
-		CheckAgent: func(string) error {
-			checked = true
-			return errors.New("claude agent must not be checked for codex")
-		},
+		Store:      store.New(t.TempDir()),
+		Engines:    map[string]engine.Engine{engine.Claude: claudeFake, engine.Codex: codexFake},
+		Engine:     engine.Codex,
+		Agents:     []string{"code-reviewer"},
+		Home:       home,
+		CheckAgent: func(string) error { checked = true; return nil },
 	}
 	m, err := r.Create(NewReview{Repo: repo.Dir, Branch: "feat"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if checked || m.Engine != engine.Codex || m.Agent != "" || m.SessionID != "" {
+	if !checked || m.Engine != engine.Codex || !slices.Equal(m.Agents, []string{"code-reviewer"}) || m.SessionID != "" {
 		t.Fatalf("codex review created as %+v (agent checked: %v)", m, checked)
 	}
 
@@ -192,6 +203,9 @@ func TestCodexReview(t *testing.T) {
 	}
 	if len(claudeFake.startCalls) != 0 || len(codexFake.startCalls) != 1 {
 		t.Fatalf("starts: claude %v, codex %v", claudeFake.startCalls, codexFake.startCalls)
+	}
+	if !strings.HasSuffix(codexFake.instr[0], "\n\nBe strict.") {
+		t.Fatalf("codex got instructions %q, want the agent file's body", codexFake.instr[0])
 	}
 	saved, _ := r.Store.Load(m.ID)
 	if saved.SessionID != "codex-thread" || saved.Status != store.StatusDone {
@@ -209,12 +223,114 @@ func TestCodexReview(t *testing.T) {
 
 func TestCreateOverridesEngineAndRejectsUnknown(t *testing.T) {
 	repo := repoWithFeature(t)
-	r := &Runner{Store: store.New(t.TempDir()), Engines: only(&fakeClaude{}), Engine: engine.Codex}
+	r := &Runner{Store: store.New(t.TempDir()), Engines: only(&fakeClaude{}), Engine: engine.Codex, Agents: []string{"codex-agent"}}
 	m, err := r.Create(NewReview{Repo: repo.Dir, Branch: "feat", Engine: engine.Claude})
-	if err != nil || m.Engine != engine.Claude || m.SessionID == "" {
+	if err != nil || m.Engine != engine.Claude || m.SessionID == "" || len(m.Agents) != 0 {
 		t.Fatalf("override: %+v, %v", m, err)
 	}
 	if _, err := r.Create(NewReview{Repo: repo.Dir, Branch: "feat"}); !errors.Is(err, ErrUnknownEngine) {
 		t.Fatalf("err = %v, want ErrUnknownEngine (codex not registered)", err)
+	}
+}
+
+// agentFake answers per agent and can fail one of them.
+type agentFake struct {
+	mu     sync.Mutex
+	starts []engine.Request
+	fail   string // agent (inline prompt substring) that fails
+}
+
+func (f *agentFake) Start(_ context.Context, req engine.Request) (engine.Result, error) {
+	f.mu.Lock()
+	f.starts = append(f.starts, req)
+	f.mu.Unlock()
+	if f.fail != "" && strings.Contains(req.Agent.Inline, f.fail) {
+		return engine.Result{}, errors.New("boom")
+	}
+	return engine.Result{Text: "findings", SessionID: req.SessionID}, nil
+}
+
+func (f *agentFake) Resume(context.Context, engine.Request) (engine.Result, error) {
+	return engine.Result{}, errors.New("parallel reviews have no session to resume")
+}
+
+func TestParallelReview(t *testing.T) {
+	repo := repoWithFeature(t)
+	agents := []string{"ecc-go-reviewer", "wshobson-security-auditor"}
+	f := &agentFake{}
+	r := &Runner{Store: store.New(t.TempDir()), Engines: map[string]engine.Engine{engine.Claude: f},
+		Agents: agents, Strategy: agent.StrategyParallel}
+	m, err := r.Create(NewReview{Repo: repo.Dir, Branch: "feat"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Strategy != agent.StrategyParallel || m.SessionID != "" || !slices.Equal(m.Agents, agents) {
+		t.Fatalf("created %+v", m)
+	}
+	if _, err := r.Run(context.Background(), m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.starts) != 2 || f.starts[0].SessionID == f.starts[1].SessionID {
+		t.Fatalf("want 2 starts with own sessions, got %d", len(f.starts))
+	}
+	report, _ := r.Store.Report(m.ID)
+	for _, want := range []string{"## ecc-go-reviewer\n\nfindings", "## wshobson-security-auditor\n\nfindings"} {
+		if !strings.Contains(report, want) {
+			t.Fatalf("report lacks %q:\n%s", want, report)
+		}
+	}
+
+	// A follow-up opens a new session with both agents merged.
+	if _, err := r.Ask(context.Background(), m.ID, "почему?"); err != nil {
+		t.Fatal(err)
+	}
+	last := f.starts[len(f.starts)-1]
+	for _, role := range []string{"Reviewer role: ecc-go-reviewer", "Reviewer role: wshobson-security-auditor"} {
+		if !strings.Contains(last.Agent.Inline, role) {
+			t.Fatalf("follow-up agent lacks %q", role)
+		}
+	}
+	if saved, _ := r.Store.Load(m.ID); saved.SessionID != last.SessionID {
+		t.Fatal("follow-up session not saved")
+	}
+}
+
+func TestParallelReviewPartialFailure(t *testing.T) {
+	repo := repoWithFeature(t)
+	f := &agentFake{fail: "security auditor"}
+	r := &Runner{Store: store.New(t.TempDir()), Engines: map[string]engine.Engine{engine.Claude: f},
+		Agents: []string{"ecc-go-reviewer", "wshobson-security-auditor"}, Strategy: agent.StrategyParallel}
+	m, _ := r.Create(NewReview{Repo: repo.Dir, Branch: "feat"})
+	got, err := r.Run(context.Background(), m.ID)
+	if err != nil || got.Status != store.StatusDone {
+		t.Fatalf("one failed agent must not fail the review: %v %+v", err, got)
+	}
+	report, _ := r.Store.Report(m.ID)
+	if !strings.Contains(report, "**Error:** boom") || !strings.Contains(report, "findings") {
+		t.Fatalf("report:\n%s", report)
+	}
+
+	f.fail = "You are" // every agent prompt
+	m2, _ := r.Create(NewReview{Repo: repo.Dir, Branch: "feat"})
+	if got, _ := r.Run(context.Background(), m2.ID); got.Status != store.StatusFailed {
+		t.Fatalf("all agents failed but status %s", got.Status)
+	}
+}
+
+func TestMergeReviewUsesOneCombinedAgent(t *testing.T) {
+	repo := repoWithFeature(t)
+	f := &agentFake{}
+	r := &Runner{Store: store.New(t.TempDir()), Engines: map[string]engine.Engine{engine.Claude: f},
+		Agents: []string{"ecc-go-reviewer", "wshobson-security-auditor"}}
+	m, _ := r.Create(NewReview{Repo: repo.Dir, Branch: "feat"})
+	if m.Strategy != agent.StrategyMerge || m.SessionID == "" {
+		t.Fatalf("created %+v", m)
+	}
+	if _, err := r.Run(context.Background(), m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.starts) != 1 || !strings.Contains(f.starts[0].Agent.Inline, "Reviewer role: wshobson-security-auditor") ||
+		!strings.Contains(f.starts[0].Agent.Inline, `"tools":["Read","Grep","Glob","Bash"]`) {
+		t.Fatalf("starts %d, inline %.200q", len(f.starts), f.starts[0].Agent.Inline)
 	}
 }

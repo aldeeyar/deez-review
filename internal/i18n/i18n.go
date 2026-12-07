@@ -60,17 +60,22 @@ type Strings struct {
 	HelpFormDesc      string
 
 	// Settings screen.
-	SettingsTitle    string
-	FieldEngine      string
-	FieldLanguage    string
-	FieldAgent       string
-	PlaceholderAgent string
-	PlaceholderModel string
-	AgentCodexNote   string
-	HelpSettings     string
-	HelpSettingsPick string
-	SettingsSavedF   string
-	SettingsSaveErrF string
+	SettingsTitle      string
+	FieldEngine        string
+	FieldLanguage      string
+	FieldAgents        string
+	FieldStrategy      string
+	StrategyMerge      string
+	StrategyParallel   string
+	StrategyOneAgent   string
+	HelpSettingsAgents string
+	AgentCodexNote     string
+	HelpSettings       string
+	AgentBuiltinLabel  string
+	CustomChoice       string
+	HelpSettingsInput  string
+	SettingsSavedF     string
+	SettingsSaveErrF   string
 
 	// Review screen.
 	AskPlaceholder   string
@@ -120,6 +125,7 @@ type Strings struct {
 	DoctorOK             string
 	DoctorFailed         string
 	AgentMissingRunErrF  string
+	AgentUnusableF       string
 	ClaudeMissingRunHint string
 }
 
@@ -164,17 +170,22 @@ var en = Strings{
 	HelpFormModel:     "←→ choose model · enter start · tab/↑↓ field · esc back",
 	HelpFormDesc:      "tab/shift+tab field · ctrl+s start · esc back",
 
-	SettingsTitle:    "Settings",
-	FieldEngine:      "Review with",
-	FieldLanguage:    "Language",
-	FieldAgent:       "Claude agent",
-	PlaceholderAgent: "empty: built-in reviewer",
-	PlaceholderModel: "empty: the default model",
-	AgentCodexNote:   "Codex always uses the built-in reviewer",
-	HelpSettings:     "tab/↑↓ field · enter/ctrl+s save · esc back",
-	HelpSettingsPick: "←→ choose · tab/↑↓ field · enter/ctrl+s save · esc back",
-	SettingsSavedF:   "settings saved to %s",
-	SettingsSaveErrF: "could not save settings: %s",
+	SettingsTitle:      "Settings",
+	FieldEngine:        "Review with",
+	FieldLanguage:      "Language",
+	FieldAgents:        "Agents",
+	FieldStrategy:      "Several agents",
+	StrategyMerge:      "merge into one reviewer",
+	StrategyParallel:   "each on its own, one report",
+	StrategyOneAgent:   "(matters with 2+ agents)",
+	HelpSettingsAgents: "←→ move · space check/uncheck (nothing checked = built-in) · enter on custom… types a name · tab/↑↓ field · ctrl+s save · esc back",
+	AgentCodexNote:     "Codex has no agents: it follows the chosen agents' instructions (plugin agents don't work)",
+	HelpSettings:       "←→ choose · tab/↑↓ field · enter/ctrl+s save · esc back",
+	AgentBuiltinLabel:  "built-in",
+	CustomChoice:       "custom…",
+	HelpSettingsInput:  "type a name (e.g. plugin:agent or a full model name) · enter ok · esc cancel",
+	SettingsSavedF:     "settings saved to %s",
+	SettingsSaveErrF:   "could not save settings: %s",
 
 	AskPlaceholder:   "Ask about the review… (enter to send, alt+enter for a new line)",
 	TaskHeading:      "Task description",
@@ -220,6 +231,7 @@ var en = Strings{
 	DoctorOK:             "All set. Run deez-review inside a git repository.",
 	DoctorFailed:         "Fix the problems above and run deez-review doctor again.",
 	AgentMissingRunErrF:  "agent %q not found in ~/.claude/agents or %s/.claude/agents; fix it in the settings (s in the TUI) or in %s; empty means the built-in reviewer",
+	AgentUnusableF:       "agent %q cannot be used (%v): a plugin agent works only alone and only with Claude; pick another one in the settings",
 	ClaudeMissingRunHint: "run deez-review doctor for details",
 }
 
@@ -264,17 +276,22 @@ var ru = Strings{
 	HelpFormModel:     "←→ выбрать модель · enter запустить · tab/↑↓ поле · esc назад",
 	HelpFormDesc:      "tab/shift+tab поле · ctrl+s запустить · esc назад",
 
-	SettingsTitle:    "Настройки",
-	FieldEngine:      "Ревьюит",
-	FieldLanguage:    "Язык",
-	FieldAgent:       "Агент Claude",
-	PlaceholderAgent: "пусто: встроенный ревьюер",
-	PlaceholderModel: "пусто: модель по умолчанию",
-	AgentCodexNote:   "Codex всегда использует встроенного ревьюера",
-	HelpSettings:     "tab/↑↓ поле · enter/ctrl+s сохранить · esc назад",
-	HelpSettingsPick: "←→ выбрать · tab/↑↓ поле · enter/ctrl+s сохранить · esc назад",
-	SettingsSavedF:   "настройки сохранены в %s",
-	SettingsSaveErrF: "не удалось сохранить настройки: %s",
+	SettingsTitle:      "Настройки",
+	FieldEngine:        "Ревьюит",
+	FieldLanguage:      "Язык",
+	FieldAgents:        "Агенты",
+	FieldStrategy:      "Несколько агентов",
+	StrategyMerge:      "объединить в одного ревьюера",
+	StrategyParallel:   "каждый отдельно, общий отчёт",
+	StrategyOneAgent:   "(важно при 2+ агентах)",
+	HelpSettingsAgents: "←→ курсор · пробел отметить/снять (ничего не отмечено = встроенный) · enter на «своё…» — ввести имя · tab/↑↓ поле · ctrl+s сохранить · esc назад",
+	AgentCodexNote:     "У Codex нет агентов: он следует инструкциям выбранных агентов (агенты плагинов не подходят)",
+	HelpSettings:       "←→ выбрать · tab/↑↓ поле · enter/ctrl+s сохранить · esc назад",
+	AgentBuiltinLabel:  "встроенный",
+	CustomChoice:       "своё…",
+	HelpSettingsInput:  "введите имя (например plugin:agent или полное имя модели) · enter ок · esc отмена",
+	SettingsSavedF:     "настройки сохранены в %s",
+	SettingsSaveErrF:   "не удалось сохранить настройки: %s",
 
 	AskPlaceholder:   "Вопрос по ревью… (enter — отправить, alt+enter — новая строка)",
 	TaskHeading:      "Описание задачи",
@@ -320,6 +337,7 @@ var ru = Strings{
 	DoctorOK:             "Всё готово. Запускайте deez-review внутри git-репозитория.",
 	DoctorFailed:         "Исправьте проблемы выше и снова запустите deez-review doctor.",
 	AgentMissingRunErrF:  "агент %q не найден ни в ~/.claude/agents, ни в %s/.claude/agents; исправьте его в настройках (s в TUI) или в %s; пусто — встроенный ревьюер",
+	AgentUnusableF:       "агента %q нельзя использовать (%v): агент из плагина работает только один и только с Claude; выберите другого в настройках",
 	ClaudeMissingRunHint: "подробности: deez-review doctor",
 }
 

@@ -1,6 +1,7 @@
 // Package codex wraps `codex exec` in a read-only sandbox. Codex has no
-// inline agents, so the built-in reviewer's instructions go at the start of
-// the first prompt; resumed sessions already have them.
+// agents, so the reviewer's instructions (the built-in ones or a Claude Code
+// agent file's body) go at the start of the first prompt; resumed sessions
+// already have them.
 package codex
 
 import (
@@ -44,7 +45,11 @@ func StartArgs(req engine.Request) []string {
 	if req.Model != "" {
 		args = append(args, "-m", req.Model)
 	}
-	return append(args, "--", agent.BuiltinPrompt+"\n\n---\n\n"+req.Prompt)
+	instructions := req.Instructions
+	if instructions == "" {
+		instructions = agent.BuiltinPrompt
+	}
+	return append(args, "--", instructions+"\n\n---\n\n"+req.Prompt)
 }
 
 // ResumeArgs builds `codex exec resume` arguments. resume has no -s flag,

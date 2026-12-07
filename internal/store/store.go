@@ -51,7 +51,9 @@ type Meta struct {
 	Description string    `json:"description,omitempty"`
 	Model       string    `json:"model,omitempty"`    // "" = the agent's own model
 	Language    string    `json:"language,omitempty"` // report language name, e.g. "English"
-	Agent       string    `json:"agent,omitempty"`    // "" = built-in agent
+	Agent       string    `json:"agent,omitempty"`    // before several agents; read into Agents
+	Agents      []string  `json:"agents,omitempty"`   // none = the built-in reviewer
+	Strategy    string    `json:"strategy,omitempty"` // with several agents: "merge" or "parallel"
 	Engine      string    `json:"engine,omitempty"`   // "claude" or "codex"; "" = claude
 	SessionID   string    `json:"session_id"`
 	Status      Status    `json:"status"`
@@ -181,13 +183,16 @@ const (
 )
 
 func (m *Meta) fillLegacy() {
-	if m.Language != "" {
-		return
+	if m.Language == "" {
+		m.Language = legacyLanguage
+		if m.Agent == "" && len(m.Agents) == 0 {
+			m.Agent = legacyAgent
+		}
 	}
-	m.Language = legacyLanguage
-	if m.Agent == "" {
-		m.Agent = legacyAgent
+	if m.Agent != "" && len(m.Agents) == 0 {
+		m.Agents = []string{m.Agent}
 	}
+	m.Agent = ""
 }
 
 // List returns all readable reviews, newest first.

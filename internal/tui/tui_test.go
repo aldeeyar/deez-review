@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"unicode"
@@ -17,6 +19,8 @@ import (
 
 func newTestModel(t *testing.T) (*Model, *store.Store) {
 	t.Helper()
+	stubCodexModels(t)
+	stubAgents(t)
 	st := store.New(t.TempDir())
 	m := &Model{
 		run:          &runner.Runner{Store: st},
@@ -27,6 +31,22 @@ func newTestModel(t *testing.T) (*Model, *store.Store) {
 		asking:       map[string]bool{},
 	}
 	return m, st
+}
+
+// stubCodexModels keeps tests off the real ~/.codex cache.
+func stubCodexModels(t *testing.T, models ...string) {
+	t.Helper()
+	orig := codexModels
+	codexModels = func() []string { return models }
+	t.Cleanup(func() { codexModels = orig })
+}
+
+// stubAgents keeps tests off the real ~/.claude/agents.
+func stubAgents(t *testing.T, names ...string) {
+	t.Helper()
+	orig := listAgents
+	listAgents = func() []string { return names }
+	t.Cleanup(func() { listAgents = orig })
 }
 
 func addReview(t *testing.T, st *store.Store, status store.Status, report string) *store.Meta {
@@ -327,7 +347,7 @@ func TestFormPrefersConfiguredModel(t *testing.T) {
 func TestSettingsSaveAndApply(t *testing.T) {
 	m, st := newTestModel(t)
 	m.s = i18n.For("en")
-	m.settings.Saved = config.Config{Language: "en", Engine: "claude", Claude: config.ClaudeConfig{Agent: "code-reviewer", Model: "opus"}}
+	m.settings.Saved = config.Config{Language: "en", Engine: "claude", Claude: config.EngineConfig{Agents: []string{"code-reviewer"}, Model: "opus"}}
 	m.settings.Config = m.settings.Saved
 	var saved []config.Config
 	m.settings.Save = func(c config.Config) error {
@@ -346,24 +366,38 @@ func TestSettingsSaveAndApply(t *testing.T) {
 	// Engine → codex; the model field now shows codex's (empty) model,
 	// and claude's opus is kept.
 	send(m, tea.KeyMsg{Type: tea.KeyRight})
-	if m.set.engineName() != "codex" || m.set.model.Value() != "" {
-		t.Fatalf("engine %q model %q", m.set.engineName(), m.set.model.Value())
+	if m.set.engineName() != "codex" || m.set.models.value() != "" || len(m.set.agents.checked) != 0 {
+		t.Fatalf("engine %q agents %q model %q", m.set.engineName(), m.set.agents.checked, m.set.models.value())
 	}
-	if !strings.Contains(ansi.Strip(m.View()), "Codex always uses the built-in reviewer") {
+	if !strings.Contains(ansi.Strip(m.View()), "Codex has no agents") {
 		t.Fatal("codex agent note missing")
 	}
-	send(m, key("down"), tea.KeyMsg{Type: tea.KeyRight}) // language → ru
-	send(m, key("down"), key("down"))                    // → model
-	for _, r := range "gpt-x" {
-		send(m, key(string(r)))
+	stubCodexModels(t, "gpt-a", "gpt-x")
+	stubAgents(t, "code-reviewer", "strict")
+	send(m, tea.KeyMsg{Type: tea.KeyLeft}, tea.KeyMsg{Type: tea.KeyRight}) // reload codex choices with the stubs
+	send(m, key("down"), tea.KeyMsg{Type: tea.KeyRight})                   // language → ru
+	right := tea.KeyMsg{Type: tea.KeyRight}
+	send(m, key("down"), key(" "), right, key(" ")) // agents: check code-reviewer and strict
+	send(m, key("down"), right)                     // strategy: merge → parallel
+	send(m, key("down"), right, right)              // model: default → gpt-a → gpt-x
+	view := ansi.Strip(m.View())
+	for _, want := range []string{"gpt-a", "[x] code-reviewer", "[x] strict", "code-reviewer + strict"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("settings lack %q:\n%s", want, view)
+		}
+	}
+	if !strings.Contains(ansi.Strip(m.View()), "gpt-a") {
+		t.Fatal("codex models not offered")
 	}
 	send(m, key("enter"))
 
-	want := config.Config{Language: "ru", Engine: "codex", Claude: config.ClaudeConfig{Agent: "code-reviewer", Model: "opus"}, Codex: config.CodexConfig{Model: "gpt-x"}}
-	if len(saved) != 1 || saved[0] != want {
+	want := config.Config{Language: "ru", Engine: "codex", MultiAgent: "parallel",
+		Claude: config.EngineConfig{Agents: []string{"code-reviewer"}, Model: "opus"},
+		Codex:  config.EngineConfig{Agents: []string{"code-reviewer", "strict"}, Model: "gpt-x"}}
+	if len(saved) != 1 || !reflect.DeepEqual(saved[0], want) {
 		t.Fatalf("saved %+v, want %+v", saved, want)
 	}
-	if m.screen != screenList || m.s != i18n.For("ru") || m.settings.Config != want {
+	if m.screen != screenList || m.s != i18n.For("ru") || !reflect.DeepEqual(m.settings.Config, want) {
 		t.Fatalf("after save: screen %d, cfg %+v", m.screen, m.settings.Config)
 	}
 	if !strings.Contains(ansi.Strip(m.View()), "настройки сохранены") {
@@ -405,5 +439,78 @@ func TestFormIgnoresLastModelOfOtherEngine(t *testing.T) {
 	}
 	if !strings.Contains(ansi.Strip(m.View()), "по умолчанию") {
 		t.Fatal("codex default model label missing")
+	}
+}
+
+func TestSettingsModelSelectorKeepsCustomAndPerEngine(t *testing.T) {
+	m, _ := newTestModel(t)
+	m.settings.Saved = config.Config{Language: "en", Engine: "claude", Claude: config.EngineConfig{Model: "claude-opus-4-1"}}
+	send(m, tea.WindowSizeMsg{Width: 160, Height: 40}, key("s"))
+	if got := m.set.models.value(); got != "claude-opus-4-1" {
+		t.Fatalf("custom model not selected: %q of %q", got, m.set.models.choices)
+	}
+	m.set.focus = setModel
+	send(m, tea.KeyMsg{Type: tea.KeyRight}, tea.KeyMsg{Type: tea.KeyRight}) // custom… then wraps to the default
+	m.set.focus = setEngine
+	send(m, tea.KeyMsg{Type: tea.KeyRight}, tea.KeyMsg{Type: tea.KeyRight}) // codex and back
+	if got := m.set.models.value(); got != "" {
+		t.Fatalf("claude choice lost across engine switch: %q", got)
+	}
+	if cfg := m.set.config(m.settings.Saved); cfg.Claude.Model != "" {
+		t.Fatalf("saved claude model %q", cfg.Claude.Model)
+	}
+}
+
+func TestSettingsKeepsUnlistedAgent(t *testing.T) {
+	m, _ := newTestModel(t)
+	stubAgents(t, "code-reviewer")
+	m.settings.Saved = config.Config{Language: "en", Engine: "claude", Claude: config.EngineConfig{Agents: []string{"plug:rev"}}}
+	send(m, tea.WindowSizeMsg{Width: 160, Height: 40}, key("s"))
+	if !slices.Contains(m.set.agents.options, "plug:rev") || !slices.Equal(m.set.agents.checked, []string{"plug:rev"}) {
+		t.Fatalf("plugin agent not kept: %q of %q", m.set.agents.checked, m.set.agents.options)
+	}
+	if cfg := m.set.config(m.settings.Saved); !slices.Equal(cfg.Claude.Agents, []string{"plug:rev"}) {
+		t.Fatalf("saved agents %q", cfg.Claude.Agents)
+	}
+}
+
+func TestSettingsCustomValue(t *testing.T) {
+	m, _ := newTestModel(t)
+	m.s = i18n.For("en")
+	saved := config.Config{}
+	m.settings.Save = func(c config.Config) error { saved = c; return nil }
+	send(m, tea.WindowSizeMsg{Width: 160, Height: 40}, key("s"))
+	m.set.focus = setAgents
+	send(m, tea.KeyMsg{Type: tea.KeyLeft}) // first option → wraps to custom…
+	if !strings.Contains(ansi.Strip(m.View()), "custom…") || m.set.agents.current() != customChoice {
+		t.Fatal("custom option missing")
+	}
+	send(m, key("enter")) // opens the input instead of saving
+	if !m.set.editing || m.screen != screenSettings {
+		t.Fatal("enter on custom… must open the input")
+	}
+	for _, r := range "plug:rev" {
+		send(m, key(string(r)))
+	}
+	send(m, key("enter"))
+	if m.set.editing || !slices.Equal(m.set.agents.checked, []string{"plug:rev"}) || m.set.agents.current() != "plug:rev" {
+		t.Fatalf("custom agent not checked: %q", m.set.agents.checked)
+	}
+	send(m, key(" ")) // unchecks it again
+	if len(m.set.agents.checked) != 0 {
+		t.Fatalf("space must uncheck: %q", m.set.agents.checked)
+	}
+	send(m, key(" "))
+
+	// Esc while typing cancels only the input.
+	m.set.focus = setModel
+	send(m, tea.KeyMsg{Type: tea.KeyLeft}, key("enter"), key("x"), key("esc"))
+	if m.set.editing || m.screen != screenSettings {
+		t.Fatal("esc must close the input, not the screen")
+	}
+	// Saving with custom… selected keeps the previous model.
+	send(m, key("ctrl+s"))
+	if !slices.Equal(saved.Claude.Agents, []string{"plug:rev"}) || saved.Claude.Model != "" {
+		t.Fatalf("saved %+v", saved)
 	}
 }

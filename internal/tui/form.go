@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/aldeeyar/deez-review/internal/codex"
 	"github.com/aldeeyar/deez-review/internal/engine"
 	"github.com/aldeeyar/deez-review/internal/gitx"
 	"github.com/aldeeyar/deez-review/internal/i18n"
@@ -34,15 +35,26 @@ func fieldLabels(s *i18n.Strings) [fieldCount]string {
 // model set in the reviewing agent's definition.
 var modelChoices = []string{"", "opus", "sonnet", "haiku", "fable"}
 
-// codexModelChoices: codex model names change often, so only its default
-// is offered; a model from the settings or the last review is added.
-var codexModelChoices = []string{""}
+// codexModels lists the models codex offers (from its own cache);
+// replaceable in tests.
+var codexModels = codex.ListedModels
 
+// modelChoicesFor returns the models offered for an engine, "" (the
+// default) first. The result is a fresh slice.
 func modelChoicesFor(eng string) []string {
 	if eng == engine.Codex {
-		return codexModelChoices
+		return append([]string{""}, codexModels()...)
 	}
-	return modelChoices
+	return slices.Clone(modelChoices)
+}
+
+// withChoice returns choices and the index of current, appending it if it
+// is not offered (e.g. a full model name from the config or `-m`).
+func withChoice(choices []string, current string) ([]string, int) {
+	if i := slices.Index(choices, current); i >= 0 {
+		return choices, i
+	}
+	return append(choices, current), len(choices)
 }
 
 type formState struct {
@@ -73,11 +85,7 @@ func newForm(s *i18n.Strings, curRepo, eng, lastModel string) formState {
 		base = gitx.DefaultBase(curRepo)
 	}
 	f.inputs[fieldBase].SetValue(base)
-	f.choices = slices.Clone(modelChoicesFor(f.engine))
-	if !slices.Contains(f.choices, lastModel) {
-		f.choices = append(f.choices, lastModel) // e.g. a full name given with review -m
-	}
-	f.model = slices.Index(f.choices, lastModel)
+	f.choices, f.model = withChoice(modelChoicesFor(f.engine), lastModel)
 
 	f.desc = textarea.New()
 	f.desc.Placeholder = s.PlaceholderDesc

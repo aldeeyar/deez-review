@@ -20,6 +20,7 @@ type fakeClaude struct {
 	lastPrompt  string
 	models      []string // model passed on each call
 	agents      []string // agent name passed on each call
+	instr       []string // instructions passed on each Start
 }
 
 func (f *fakeClaude) Start(_ context.Context, req engine.Request) (engine.Result, error) {
@@ -27,6 +28,7 @@ func (f *fakeClaude) Start(_ context.Context, req engine.Request) (engine.Result
 	f.agents = append(f.agents, req.Agent.Name)
 	f.models = append(f.models, model)
 	f.startCalls = append(f.startCalls, sid)
+	f.instr = append(f.instr, req.Instructions)
 	f.lastPrompt = prompt
 	if f.startErr != nil {
 		return engine.Result{}, f.startErr
@@ -60,7 +62,7 @@ func only(e engine.Engine) map[string]engine.Engine {
 
 func newDoneReview(t *testing.T, st *store.Store) *store.Meta {
 	t.Helper()
-	m := &store.Meta{Repo: t.TempDir(), Branch: "feat", Base: "main", SessionID: "orig", Description: "сделать X", Model: "sonnet", Agent: "code-reviewer"}
+	m := &store.Meta{Repo: t.TempDir(), Branch: "feat", Base: "main", SessionID: "orig", Description: "сделать X", Model: "sonnet", Agents: []string{"code-reviewer"}}
 	if err := st.Create(m); err != nil {
 		t.Fatal(err)
 	}
@@ -229,5 +231,25 @@ func TestAskWithoutSessionStartsFromReport(t *testing.T) {
 	}
 	if saved, _ := st.Load(m.ID); saved.SessionID != "new-thread" {
 		t.Fatalf("session = %q", saved.SessionID)
+	}
+}
+
+func TestAskFallbackWithoutAgentFileUsesBuiltin(t *testing.T) {
+	st := store.New(t.TempDir())
+	m := newDoneReview(t, st)
+	m.Engine, m.Agents, m.SessionID = engine.Codex, []string{"ghost"}, ""
+	if err := st.Save(m); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WriteReport(m.ID, "ОТЧЁТ"); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeClaude{startSID: "t"}
+	r := &Runner{Store: st, Engines: map[string]engine.Engine{engine.Codex: f}, Home: t.TempDir()}
+	if _, err := r.Ask(context.Background(), m.ID, "почему?"); err != nil {
+		t.Fatalf("follow-up must not fail on a missing agent file: %v", err)
+	}
+	if len(f.instr) != 1 || f.instr[0] != "" {
+		t.Fatalf("instructions %q, want built-in (\"\")", f.instr)
 	}
 }

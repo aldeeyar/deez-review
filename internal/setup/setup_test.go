@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/aldeeyar/deez-review/internal/config"
@@ -68,7 +70,7 @@ func TestDoctorFreshEnvironment(t *testing.T) {
 		}
 	}
 	saved, exists, err := config.Load(e.ConfigPath)
-	if err != nil || !exists || saved != cfg || cfg.Claude.Agent != "" || cfg.Language != "en" {
+	if err != nil || !exists || !reflect.DeepEqual(saved, cfg) || len(cfg.Claude.Agents) != 0 || cfg.Language != "en" {
 		t.Fatalf("config = %+v exists=%v err=%v", saved, exists, err)
 	}
 	if c := find(checks, CheckConfig); c == nil || !c.Created {
@@ -83,7 +85,7 @@ func TestDoctorIsIdempotent(t *testing.T) {
 	e := newEnv(t, "claude", "git")
 	first, _, _ := Doctor(e.Env)
 	second, checks, ok := Doctor(e.Env)
-	if !ok || first != second {
+	if !ok || !reflect.DeepEqual(first, second) {
 		t.Fatalf("second run changed config: %+v vs %+v", first, second)
 	}
 	if c := find(checks, CheckConfig); c == nil || c.Created {
@@ -133,7 +135,7 @@ func TestDoctorDetectsCodeReviewer(t *testing.T) {
 	}
 	e.Language = "ru"
 	cfg, checks, ok := Doctor(e.Env)
-	if !ok || cfg.Claude.Agent != DetectedAgent || cfg.Language != "ru" {
+	if !ok || !slices.Equal(cfg.Claude.Agents, []string{DetectedAgent}) || cfg.Language != "ru" {
 		t.Fatalf("cfg = %+v ok=%v", cfg, ok)
 	}
 	if c := find(checks, CheckAgent); c == nil || !c.Detected {
@@ -143,7 +145,7 @@ func TestDoctorDetectsCodeReviewer(t *testing.T) {
 
 func TestDoctorWarnsOnMissingConfiguredAgent(t *testing.T) {
 	e := newEnv(t, "claude", "git")
-	if err := config.Save(e.ConfigPath, config.Config{Language: "en", Engine: "claude", Claude: config.ClaudeConfig{Agent: "ghost"}}); err != nil {
+	if err := config.Save(e.ConfigPath, config.Config{Language: "en", Engine: "claude", Claude: config.EngineConfig{Agents: []string{"ghost"}}}); err != nil {
 		t.Fatal(err)
 	}
 	_, checks, ok := Doctor(e.Env)
@@ -223,7 +225,7 @@ func TestDoctorPicksCodexWhenOnlyCodex(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg, checks, ok := Doctor(e.Env)
-	if !ok || cfg.Engine != "codex" || cfg.Claude.Agent != "" {
+	if !ok || cfg.Engine != "codex" || len(cfg.Claude.Agents) != 0 {
 		t.Fatalf("ok=%v cfg=%+v checks=%+v", ok, cfg, checks)
 	}
 	if c := find(checks, CheckCodex); c == nil || c.Status != OK {

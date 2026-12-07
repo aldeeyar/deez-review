@@ -3,6 +3,7 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -222,8 +223,8 @@ func TestLegacyReviewKeepsItsAgentAndLanguage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.Agent != "code-reviewer" || m.Language != "Russian" {
-		t.Fatalf("legacy review: agent=%q language=%q", m.Agent, m.Language)
+	if !slices.Equal(m.Agents, []string{"code-reviewer"}) || m.Agent != "" || m.Language != "Russian" {
+		t.Fatalf("legacy review: agents=%q language=%q", m.Agents, m.Language)
 	}
 
 	// A new review with the built-in agent records its language, so it
@@ -237,7 +238,23 @@ func TestLegacyReviewKeepsItsAgentAndLanguage(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := s.Load(n.ID)
-	if got.Agent != "" || got.Language != "English" {
-		t.Fatalf("new review changed: agent=%q language=%q", got.Agent, got.Language)
+	if len(got.Agents) != 0 || got.Language != "English" {
+		t.Fatalf("new review changed: agents=%q language=%q", got.Agents, got.Language)
+	}
+}
+
+func TestSingleAgentReviewReadsAsList(t *testing.T) {
+	s := New(t.TempDir())
+	dir := filepath.Join(s.Dir, "x")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	meta := `{"id":"x","repo":"/r","branch":"b","language":"English","agent":"ecc-go-reviewer","engine":"codex","status":"done"}`
+	if err := os.WriteFile(filepath.Join(dir, "meta.json"), []byte(meta), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, err := s.Load("x")
+	if err != nil || !slices.Equal(m.Agents, []string{"ecc-go-reviewer"}) || m.Agent != "" {
+		t.Fatalf("got %+v, %v", m, err)
 	}
 }

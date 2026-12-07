@@ -9,6 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/glamour"
 
+	"github.com/aldeeyar/deez-review/internal/agent"
 	"github.com/aldeeyar/deez-review/internal/engine"
 	"github.com/aldeeyar/deez-review/internal/i18n"
 	"github.com/aldeeyar/deez-review/internal/store"
@@ -204,7 +205,7 @@ func (m *Model) viewDetail() string {
 	meta := d.meta
 	head := fmt.Sprintf("%s → %s", meta.Branch, meta.Base)
 	eng := engine.Or(meta.Engine)
-	sub := fmt.Sprintf("%s · %s · %s · %s · %s", repoName(meta.Repo), eng, fmt.Sprintf(m.s.HeaderModelF, m.modelLabel(eng, meta.Model)), meta.CreatedAt.Format(m.s.DateFormat), m.statusText(meta.Status))
+	sub := fmt.Sprintf("%s · %s · %s · %s · %s · %s", repoName(meta.Repo), eng, fmt.Sprintf(m.s.HeaderModelF, m.modelLabel(eng, meta.Model)), m.agentsLabel(meta), meta.CreatedAt.Format(m.s.DateFormat), m.statusText(meta.Status))
 	b.WriteString(truncate(styleTitle.Render(head)+"  "+m.statusIcon(meta.Status)+"  "+styleDim.Render(sub), m.width) + "\n")
 	b.WriteString(styleDim.Render(strings.Repeat("─", m.width)) + "\n")
 	b.WriteString(d.vp.View() + "\n")
@@ -233,4 +234,17 @@ func (m *Model) viewDetail() string {
 	}
 	b.WriteString(styleHelp.Render(help))
 	return b.String()
+}
+
+// agentsLabel names the review's agents (the built-in reviewer if none)
+// and, with several, how they were combined.
+func (m *Model) agentsLabel(meta *store.Meta) string {
+	if len(meta.Agents) == 0 {
+		return m.s.AgentBuiltinLabel
+	}
+	label := strings.Join(meta.Agents, " + ")
+	if len(meta.Agents) > 1 && meta.Strategy == agent.StrategyParallel {
+		label += " (" + m.s.StrategyParallel + ")"
+	}
+	return label
 }

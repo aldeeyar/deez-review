@@ -6,8 +6,11 @@ package agent
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -55,18 +58,143 @@ func (s Spec) Args() []string {
 	return []string{"--agent", s.Name}
 }
 
-func builtinJSON() string {
+func builtinJSON() string { return inlineJSON(BuiltinPrompt) }
+
+// inlineJSON defines the inline reviewer with prompt. Whatever agents the
+// prompt comes from, it gets only read-only tools.
+func inlineJSON(prompt string) string {
 	b, err := json.Marshal(map[string]any{
 		BuiltinName: map[string]any{
 			"description": "Reviews a git branch for real bugs, missed edge cases and mismatches with the task. Read-only.",
-			"prompt":      BuiltinPrompt,
+			"prompt":      prompt,
 			"tools":       []string{"Read", "Grep", "Glob", "Bash"},
 		},
 	})
 	if err != nil {
-		panic(err) // static data; cannot fail
+		panic(err) // strings only; cannot fail
 	}
 	return string(b)
+}
+
+// Strategies for several agents.
+const (
+	// StrategyMerge combines the agents into one reviewer: one run, one report.
+	StrategyMerge = "merge"
+	// StrategyParallel runs each agent on its own and joins their reports.
+	StrategyParallel = "parallel"
+)
+
+// Strategies are the valid strategies; the first is the default.
+var Strategies = []string{StrategyMerge, StrategyParallel}
+
+// Def is an agent's name and system prompt.
+type Def struct {
+	Name   string
+	Prompt string
+}
+
+// Load returns an agent's prompt: the built-in reviewer ("" or
+// BuiltinName), a bundled one, or a file in ~/.claude/agents or the
+// repository's .claude/agents. Plugin agents have no file to read.
+func Load(name, home, repo string) (Def, error) {
+	switch {
+	case name == "" || name == BuiltinName:
+		return Def{Name: BuiltinName, Prompt: BuiltinPrompt}, nil
+	case IsCatalog(name):
+		p, _ := catalogPrompt(name)
+		return Def{Name: name, Prompt: p}, nil
+	}
+	p, err := Instructions(name, home, repo)
+	if err != nil {
+		return Def{}, err
+	}
+	return Def{Name: name, Prompt: p}, nil
+}
+
+// scopeNote keeps third-party prompts to the change being reviewed: their
+// own workflows ask for "git diff" of the working tree, linters or tests.
+const scopeNote = "What to review and how to get the diff come from the user's message: review exactly that change, " +
+	"and ignore any instructions below about which diff to read, which commands to run or fixing code. " +
+	"You never edit files, never check out branches and never run commands that change anything."
+
+// Merge joins agents' prompts into one reviewer's prompt. The built-in
+// reviewer's prompt is used as is; any other gets a note on scope.
+func Merge(defs []Def) string {
+	if len(defs) == 1 && defs[0].Name == BuiltinName {
+		return defs[0].Prompt
+	}
+	var b strings.Builder
+	if len(defs) == 1 {
+		return scopeNote + "\n\n" + defs[0].Prompt
+	}
+	b.WriteString("You are a code reviewer who combines the roles of the reviewers below. ")
+	b.WriteString("Apply each role's checklist to the change, but write a single report: merge duplicate findings and order them by severity. ")
+	b.WriteString(scopeNote)
+	for _, d := range defs {
+		fmt.Fprintf(&b, "\n\n=== Reviewer role: %s ===\n\n%s", d.Name, d.Prompt)
+	}
+	return b.String()
+}
+
+// LoadAll loads every agent in names ("" for none = the built-in one).
+func LoadAll(names []string, home, repo string) ([]Def, error) {
+	if len(names) == 0 {
+		names = []string{""}
+	}
+	defs := make([]Def, 0, len(names))
+	for _, n := range names {
+		d, err := Load(n, home, repo)
+		if err != nil {
+			return nil, err
+		}
+		defs = append(defs, d)
+	}
+	return defs, nil
+}
+
+// SpecFor is the claude agent for names. A single agent defined in a file
+// or a plugin runs as itself (--agent name, with its own tools); anything
+// else (none, bundled ones, several merged) runs as the inline reviewer.
+func SpecFor(names []string, home, repo string) (Spec, error) {
+	if len(names) == 1 && names[0] != BuiltinName && !IsCatalog(names[0]) {
+		return Spec{Name: names[0]}, nil
+	}
+	defs, err := LoadAll(names, home, repo)
+	if err != nil {
+		return Resolve(""), err
+	}
+	return Spec{Name: BuiltinName, Inline: inlineJSON(Merge(defs))}, nil
+}
+
+// InstructionsFor is the reviewer prompt for engines without agents
+// (codex): the merged prompts of names, "" for the built-in reviewer.
+func InstructionsFor(names []string, home, repo string) (string, error) {
+	if len(names) == 0 {
+		return "", nil
+	}
+	defs, err := LoadAll(names, home, repo)
+	if err != nil {
+		return "", err
+	}
+	return Merge(defs), nil
+}
+
+// Check reports the first agent in names that cannot be used. With
+// filesOnly (codex, or several agents merged) every agent must be
+// readable; a single claude agent may also be a plugin.
+func Check(names []string, filesOnly bool, home, repo string) (bad string, err error) {
+	if !filesOnly && len(names) == 1 {
+		if Exists(names[0], home, repo) || IsCatalog(names[0]) || names[0] == BuiltinName {
+			return "", nil
+		}
+		return names[0], fmt.Errorf("%w: %s", ErrNotFound, names[0])
+	}
+	for _, n := range names {
+		if _, err := Load(n, home, repo); err != nil {
+			return n, err
+		}
+	}
+	return "", nil
 }
 
 // Exists reports whether a file-defined agent can be found: in the user's
@@ -75,30 +203,99 @@ func builtinJSON() string {
 // by file name. Plugin agents ("plugin:agent") cannot be checked and are
 // assumed to exist.
 func Exists(name, home, repo string) bool {
-	if strings.Contains(name, ":") {
+	if IsPlugin(name) {
 		return true
 	}
-	var dirs []string
-	if home != "" {
-		dirs = append(dirs, filepath.Join(home, ".claude", "agents"))
+	_, ok := find(name, home, repo)
+	return ok
+}
+
+// IsPlugin reports whether name is a plugin agent ("plugin:agent"),
+// which has no file to read.
+func IsPlugin(name string) bool { return strings.Contains(name, ":") }
+
+// List returns the names of the file-defined agents, sorted and without
+// duplicates (a repository agent may shadow a user one).
+func List(home, repo string) []string {
+	seen := map[string]bool{}
+	var names []string
+	for _, d := range dirs(home, repo) {
+		walk(d, 0, func(_, name string) bool {
+			if !seen[name] {
+				seen[name] = true
+				names = append(names, name)
+			}
+			return false
+		})
 	}
+	slices.Sort(names)
+	return names
+}
+
+// Errors from Instructions.
+var (
+	ErrNotFound      = errors.New("agent not found")
+	ErrPluginAgent   = errors.New("plugin agents have no file to read")
+	ErrEmptyAgentDef = errors.New("agent file has no instructions")
+)
+
+// Instructions returns an agent file's body (its system prompt) without
+// the frontmatter. Engines without agents (Codex) use it as the reviewer's
+// instructions. The repository's agent wins over the user's one.
+func Instructions(name, home, repo string) (string, error) {
+	if IsPlugin(name) {
+		return "", fmt.Errorf("%w: %s", ErrPluginAgent, name)
+	}
+	path, ok := find(name, home, repo)
+	if !ok {
+		return "", fmt.Errorf("%w: %s", ErrNotFound, name)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	body := strings.TrimSpace(stripFrontmatter(string(b)))
+	if body == "" {
+		return "", fmt.Errorf("%w: %s", ErrEmptyAgentDef, path)
+	}
+	return body, nil
+}
+
+// dirs are the agent directories, the repository's first.
+func dirs(home, repo string) []string {
+	var ds []string
 	if repo != "" {
-		dirs = append(dirs, filepath.Join(repo, ".claude", "agents"))
+		ds = append(ds, filepath.Join(repo, ".claude", "agents"))
 	}
-	for _, d := range dirs {
-		if findAgent(d, name, 0) {
-			return true
+	if home != "" {
+		ds = append(ds, filepath.Join(home, ".claude", "agents"))
+	}
+	return ds
+}
+
+func find(name, home, repo string) (string, bool) {
+	var found string
+	for _, d := range dirs(home, repo) {
+		if walk(d, 0, func(path, n string) bool {
+			if n == name {
+				found = path
+				return true
+			}
+			return false
+		}) {
+			return found, true
 		}
 	}
-	return false
+	return "", false
 }
 
 // maxDepth bounds the search and stops symlink loops.
 const maxDepth = 8
 
-// findAgent searches dir and its subdirectories, following symlinks (dotfile
-// managers often make ~/.claude/agents or its entries symlinks).
-func findAgent(dir, name string, depth int) bool {
+// walk calls fn for every agent file in dir and its subdirectories,
+// following symlinks (dotfile managers often make ~/.claude/agents or its
+// entries symlinks). It stops and returns true when fn returns true.
+func walk(dir string, depth int, fn func(path, name string) bool) bool {
 	if depth > maxDepth {
 		return false
 	}
@@ -113,16 +310,31 @@ func findAgent(dir, name string, depth int) bool {
 			continue
 		}
 		if info.IsDir() {
-			if findAgent(path, name, depth+1) {
+			if walk(path, depth+1, fn) {
 				return true
 			}
 			continue
 		}
-		if filepath.Ext(path) == ".md" && agentName(path) == name {
+		if filepath.Ext(path) == ".md" && fn(path, agentName(path)) {
 			return true
 		}
 	}
 	return false
+}
+
+// stripFrontmatter drops a leading YAML block between "---" lines.
+func stripFrontmatter(text string) string {
+	text = strings.TrimPrefix(text, "\uFEFF")
+	lines := strings.Split(text, "\n")
+	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
+		return text
+	}
+	for i, l := range lines[1:] {
+		if strings.TrimRight(l, " \t\r") == "---" {
+			return strings.Join(lines[i+2:], "\n")
+		}
+	}
+	return text // unterminated: not frontmatter
 }
 
 // agentName reads `name:` from the file's YAML frontmatter, falling back

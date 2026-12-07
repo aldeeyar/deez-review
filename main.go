@@ -230,18 +230,30 @@ func waitForEnter(s *i18n.Strings, out io.Writer) {
 // settings change.
 func applyConfig(r *runner.Runner, cfg config.Config, env setup.Env) {
 	s := i18n.For(cfg.Language)
-	name := cfg.Agent()
+	names := cfg.Agents()
 	r.Engine = cfg.Engine
 	r.ReportLanguage = s.ReportLanguage
-	r.Agent = name
+	r.Agents = names
+	r.Strategy = cfg.MultiAgent
+	r.Home = env.Home
 	r.CheckAgent = nil
-	if name != "" {
-		r.CheckAgent = func(repo string) error {
-			if agent.Exists(name, env.Home, repo) {
-				return nil
-			}
-			return fmt.Errorf(s.AgentMissingRunErrF, name, repo, env.ConfigPath)
+	if len(names) == 0 {
+		return
+	}
+	// Codex and merged agents read agent files; a plugin agent has none
+	// and works only alone with Claude.
+	filesOnly := cfg.Engine == engine.Codex || len(names) > 1
+	r.CheckAgent = func(repo string) error {
+		bad, err := agent.Check(names, filesOnly, env.Home, repo)
+		switch {
+		case errors.Is(err, agent.ErrNotFound):
+			return fmt.Errorf(s.AgentMissingRunErrF, bad, repo, env.ConfigPath)
+		case errors.Is(err, agent.ErrPluginAgent):
+			return fmt.Errorf(s.AgentUnusableF, bad, err)
+		case err != nil:
+			return fmt.Errorf("%s: %w", bad, err)
 		}
+		return nil
 	}
 }
 

@@ -8,7 +8,7 @@ Review git branches with [Claude Code](https://docs.claude.com/en/docs/claude-co
 - **Background reviews**: a review keeps running after you close the TUI.
 - **Claude or Codex**: pick the engine in the settings (`s` in the TUI) and switch any time; each review remembers which one made it.
 - **Follow-up questions** go to the same session as the review, so the reviewer remembers what it found. If that session is gone (old sessions get deleted), a new one starts with the report as context.
-- **Any agent and model**: a read-only reviewer is built in; with Claude you can use your own Claude Code agent. The model can be picked per review.
+- **Any agents and model**: a read-only reviewer is built in, plus popular open-source review agents; you can pick one or several (merged or in parallel), including your own Claude Code agents, for Claude and for Codex. The model can be picked per review.
 - **English or Russian** interface and reports.
 
 ## Requirements
@@ -66,7 +66,7 @@ A branch is compared with `git diff base...branch`, so only the branch's own com
 | Screen | Keys |
 |---|---|
 | List | `n` new review · `enter` open · `d` delete (stops a running review) · `s` settings · `r` refresh · `q` quit |
-| Settings | `tab`/`↑↓` move between fields · `←→` choose engine or language · `enter`/`ctrl+s` save · `esc` back |
+| Settings | `tab`/`↑↓` move between fields · `←→` choose engine, language, strategy or model · on "Agents": `←→` cursor, `space` check, `enter` on "custom…" types a name · `enter`/`ctrl+s` save · `esc` back |
 | New review | `tab`/`↑↓` move between fields · `←→` choose the model · `enter` on base or model starts · `ctrl+s` start · `esc` back |
 | Review | `enter` ask · `alt+enter` new line · `tab` switch between input and text · `pgup`/`pgdn` scroll · `esc` back |
 
@@ -80,8 +80,9 @@ Change the settings in the TUI (`s`) or edit `~/.config/deez-review/config.json`
 {
   "language": "en",
   "engine": "claude",
-  "claude": { "agent": "", "model": "" },
-  "codex": { "model": "" }
+  "multi_agent": "merge",
+  "claude": { "agents": [], "model": "" },
+  "codex": { "agents": ["ecc-go-reviewer", "wshobson-security-auditor"], "model": "" }
 }
 ```
 
@@ -89,17 +90,41 @@ Change the settings in the TUI (`s`) or edit `~/.config/deez-review/config.json`
 |---|---|
 | `language` | `en` or `ru`: interface and report language |
 | `engine` | `claude` or `codex`: which CLI reviews new branches. Follow-up questions always go to the engine that made the review |
-| `claude.agent` | `""` uses the built-in reviewer. A name uses your Claude Code agent from `~/.claude/agents`, the repository's `.claude/agents`, or a plugin (`plugin:agent`) |
+| `multi_agent` | `merge` or `parallel`: how several agents work together (see below) |
+| `claude.agents` | `[]` uses the built-in reviewer. Names of [built-in agents](#built-in-agents) or your Claude Code agents from `~/.claude/agents`, the repository's `.claude/agents`, or a plugin (`plugin:agent`, only alone). The old `"agent": "name"` is still read |
 | `claude.model` | Default Claude model: `opus`, `sonnet`, `haiku`, `fable` or a full model name. `""` keeps the agent's model; the TUI form then preselects the model of your last review |
-| `codex.model` | Default Codex model. `""` keeps the model from your Codex config |
+| `codex.agents` | Same as `claude.agents`; Codex has no agents of its own, so it follows their instructions. Plugin agents don't work here |
+| `codex.model` | Default Codex model; the settings offer the models your Codex lists. `""` keeps the model from your Codex config |
 
-Codex always uses the built-in reviewer and runs in a read-only sandbox.
+Codex runs in a read-only sandbox.
 
 Reviews are stored in `~/.local/share/deez-review/` (or `$XDG_DATA_HOME/deez-review/`), one directory per review.
 
-### Using your own agent (Claude)
+### Using your own agent
 
-Any Claude Code [subagent](https://docs.claude.com/en/docs/claude-code/sub-agents) works. Give it read access (`Read`, `Grep`, `Glob`, `Bash`) and set its name in `agent`. The reviewer may run only `git diff`, `git log`, `git show` and `git grep` without asking; nothing that changes files.
+Any Claude Code [subagent](https://docs.claude.com/en/docs/claude-code/sub-agents) works. Give it read access (`Read`, `Grep`, `Glob`, `Bash`) and pick it in the settings (`s`, "Agents"): the list shows the built-in agents and those from `~/.claude/agents`; choose "custom…" to type another name, such as a plugin agent (`plugin:agent`) or a repository agent. With Codex, the agent file's text (without the frontmatter) becomes the reviewer's instructions. The reviewer may run only `git diff`, `git log`, `git show` and `git grep` without asking; nothing that changes files.
+
+## Built-in agents
+
+Besides the built-in reviewer, deez-review ships popular open-source review agents, embedded as published (MIT; each repository's license is in `internal/agent/catalog/`):
+
+| Agent | Focus | Source |
+|---|---|---|
+| `ecc-code-reviewer` | General review: correctness, security, quality | [affaan-m/ECC](https://github.com/affaan-m/ECC) |
+| `ecc-go-reviewer` | Idiomatic Go, concurrency, error handling | [affaan-m/ECC](https://github.com/affaan-m/ECC) |
+| `wshobson-code-reviewer` | Security, performance, production reliability | [wshobson/agents](https://github.com/wshobson/agents) |
+| `wshobson-security-auditor` | Security audit, OWASP | [wshobson/agents](https://github.com/wshobson/agents) |
+| `wshobson-architect-review` | Architecture and design | [wshobson/agents](https://github.com/wshobson/agents) |
+| `voltagent-code-reviewer` | General review checklist | [VoltAgent/awesome-claude-code-subagents](https://github.com/VoltAgent/awesome-claude-code-subagents) |
+
+They run with read-only tools whatever their original frontmatter says. Pick one or several in the settings.
+
+### Several agents
+
+Check several agents in the settings (`s`, "Agents", `space`) and choose how they work together ("Several agents", `multi_agent`):
+
+- `merge`: one reviewer follows all of their instructions; one run, one report.
+- `parallel`: each agent reviews on its own at the same time; the report has a section per agent. If one fails, its section shows the error. The first follow-up question starts a new session that knows the whole report.
 
 ## Development
 

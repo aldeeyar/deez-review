@@ -27,9 +27,12 @@ var ErrSessionNotFound = errors.New("session not found")
 type Request struct {
 	Dir       string     // repository; sessions are tied to it
 	SessionID string     // new session ID for Start (claude), existing one for Resume
-	Agent     agent.Spec // reviewing agent (claude only)
-	Model     string     // "" keeps the default model
-	Prompt    string
+	Agent     agent.Spec // reviewing agent (claude)
+	// Instructions are the reviewer's system prompt for engines without
+	// agents (codex): an agent file's body; "" = the built-in reviewer.
+	Instructions string
+	Model        string // "" keeps the default model
+	Prompt       string
 }
 
 // Result is the answer and the session it belongs to.
