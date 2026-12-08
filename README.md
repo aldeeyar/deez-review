@@ -30,6 +30,32 @@ The binary lands in `$(go env GOPATH)/bin` (usually `~/go/bin`); make sure it is
 
 Or download a binary for your platform from [Releases](https://github.com/aldeeyar/deez-review/releases), unpack it and put `deez-review` somewhere in your `PATH`.
 
+### Install with an AI agent
+
+Give your coding agent (Claude Code, Codex, …) this request:
+
+> Install deez-review from https://github.com/aldeeyar/deez-review following "Steps for an AI agent" in its README.
+
+#### Steps for an AI agent
+
+Run these in a shell, in order. Stop and ask the user where a step says so: never sign in, install system packages or edit shell profiles on their behalf without asking.
+
+1. **Platform.** `uname -s` must be `Darwin` or `Linux`. Otherwise stop: other systems are not supported.
+2. **Prerequisites.** `git --version` must work. At least one of `claude --version` and `codex --version` must work. If neither does, stop and ask the user to install and sign in to [Claude Code](https://docs.claude.com/en/docs/claude-code/setup) or [Codex](https://github.com/openai/codex).
+3. **Go.** `go version` must report go1.24.2 or newer (go1.25, go1.26… are all fine). If Go is missing or older, ask the user before installing or upgrading it (`brew install go` on macOS, or https://go.dev/dl/).
+4. **Install.** `go install github.com/aldeeyar/deez-review@latest`
+5. **PATH.** The binary was installed into `dir="$(go env GOBIN)"`, or `dir="$(go env GOPATH)/bin"` if that is empty. Compare `command -v deez-review` with `"$dir/deez-review"`:
+   - the same: nothing to do;
+   - empty: ask the user whether to add `export PATH="$PATH:$dir"` to their shell profile (`~/.zshrc` or `~/.bashrc`);
+   - another path: an older copy comes first in `PATH`; tell the user and ask whether to remove it or put `$dir` earlier.
+
+   Until then, run it as `"$dir/deez-review"` in the next steps.
+6. **Set up.** `deez-review doctor </dev/null`. It is non-interactive, creates the config and exits 0 when everything is ready. Add `--engine codex` if only `codex` is installed, and `--lang ru` or `--lang nl` if the user wants Russian or Dutch. A line starting with `!` is a warning (for example, `gh` not found is fine). A line starting with `✗` and exit code 1 mean a step failed: fix what it names and run it again.
+7. **Check.** `deez-review version` prints a version. Without a release tag it is a Go pseudo-version such as `v0.0.0-20261208123534-135ecdffaa3d` (date and commit): that is normal.
+8. **Report.** Tell the user that it is installed and how to use it: run `deez-review` inside a git repository to open the TUI (`n` new review, `s` settings), or `deez-review <branch>` / `deez-review <PR link>` to print a report. Mention that [`gh`](https://cli.github.com) is optional: with it, PR links also get the PR's base branch and description.
+
+Do not start a review as a test: it spends the user's Claude or Codex usage.
+
 ## First run
 
 Run `deez-review` (or `deez-review doctor`) once. It:

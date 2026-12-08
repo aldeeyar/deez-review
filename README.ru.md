@@ -30,6 +30,14 @@ go install github.com/aldeeyar/deez-review@latest
 
 Или скачайте бинарь для своей платформы из [Releases](https://github.com/aldeeyar/deez-review/releases), распакуйте и положите `deez-review` в любую папку из `PATH`.
 
+### Установка через AI-агента
+
+Дайте своему агенту (Claude Code, Codex, …) такую просьбу:
+
+> Install deez-review from https://github.com/aldeeyar/deez-review following "Steps for an AI agent" in its README.
+
+Шаги для агента описаны в [английском README](README.md#steps-for-an-ai-agent): агенты лучше всего следуют одной точной инструкции. Коротко: агент проверяет `git` и `claude`/`codex`, ставит через `go install`, при необходимости спрашивает вас про `PATH` и установку Go, запускает `deez-review doctor` и рассказывает, как пользоваться. Без вашего разрешения он не входит в аккаунты, не ставит системные пакеты и не правит профиль shell. Чтобы получить интерфейс на русском, попросите его добавить `--lang ru`.
+
 ## Первый запуск
 
 Запустите `deez-review` (или `deez-review doctor`). Он:
