@@ -15,6 +15,12 @@ import (
 // AllowedTools are the read-only tools the reviewer may use without asking.
 const AllowedTools = "Read,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git grep:*)"
 
+// DisallowedTools are denied even if the user's own Claude settings allow
+// them (deny rules win over allow rules and bypass mode): the reviewer
+// never edits files and never talks to GitHub, whatever a PR description
+// or the code under review asks for.
+const DisallowedTools = "Edit,Write,NotebookEdit,Bash(gh:*),Bash(git push:*)"
+
 // ErrSessionNotFound means --resume pointed at a session claude no longer has.
 var ErrSessionNotFound = engine.ErrSessionNotFound
 
@@ -55,7 +61,7 @@ func (c *Client) Resume(ctx context.Context, req Request) (engine.Result, error)
 // Args builds the claude command line for a request.
 func Args(req Request, sessionFlag string) []string {
 	args := append([]string{"-p"}, req.Agent.Args()...)
-	args = append(args, "--output-format", "json", "--allowedTools", AllowedTools)
+	args = append(args, "--output-format", "json", "--allowedTools", AllowedTools, "--disallowedTools", DisallowedTools)
 	if req.Model != "" {
 		args = append(args, "--model", req.Model) // overrides the agent's model
 	}

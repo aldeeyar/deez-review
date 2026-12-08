@@ -34,6 +34,7 @@ const (
 	CheckClaude  CheckID = "claude"
 	CheckCodex   CheckID = "codex"
 	CheckGit     CheckID = "git"
+	CheckGH      CheckID = "gh"
 	CheckDirs    CheckID = "dirs"
 	CheckMigrate CheckID = "migrate"
 	CheckConfig  CheckID = "config"
@@ -160,6 +161,15 @@ func Doctor(env Env) (cfg config.Config, checks []Check, ok bool) {
 		add(Check{ID: CheckGit, Status: Fail})
 	} else {
 		add(Check{ID: CheckGit, Status: OK})
+	}
+
+	// gh is optional: it adds a PR's base branch and description.
+	if _, err := env.LookPath("gh"); err != nil {
+		add(Check{ID: CheckGH, Status: Warn})
+	} else if v, err := env.Output("gh", "--version"); err == nil {
+		add(Check{ID: CheckGH, Status: OK, Arg: firstLine(v)})
+	} else {
+		add(Check{ID: CheckGH, Status: Warn})
 	}
 
 	// 3. Directories, moving the history from the old name first.

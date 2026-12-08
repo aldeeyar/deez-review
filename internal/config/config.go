@@ -19,11 +19,11 @@ import (
 const AppName = "deez-review"
 
 // Languages are the supported interface/report languages.
-var Languages = []string{"en", "ru"}
+var Languages = []string{"en", "ru", "nl"}
 
 // Config is the user configuration.
 type Config struct {
-	// Language of the interface and of the review report: "en" or "ru".
+	// Language of the interface and of the review report: "en", "ru" or "nl".
 	Language string `json:"language"`
 	// Engine reviews new branches: "claude" or "codex".
 	Engine string `json:"engine"`

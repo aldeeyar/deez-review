@@ -3,6 +3,7 @@ package gitx
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -45,6 +46,31 @@ func DefaultBase(dir string) string {
 func Fetch(dir string, branches ...string) error {
 	_, err := run(dir, fetchTimeout, append([]string{"fetch", "-q", "origin"}, branches...)...)
 	return err
+}
+
+// FetchPR fetches a GitHub pull request's head (refs/pull/<n>/head, which
+// GitHub and GitHub Enterprise publish for every PR, forks included) into
+// refs/remotes/origin/pr/<n>. Nothing is checked out.
+func FetchPR(dir string, number int) error {
+	spec := fmt.Sprintf("+refs/pull/%d/head:refs/remotes/origin/pr/%d", number, number)
+	_, err := run(dir, fetchTimeout, "fetch", "-q", "origin", spec)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && len(exit.Stderr) > 0 {
+		return errors.New(strings.TrimSpace(string(exit.Stderr)))
+	}
+	return err
+}
+
+// ExpandedRemoteURL returns origin's URL with url.*.insteadOf applied:
+// the address git actually fetches from.
+func ExpandedRemoteURL(dir string) (string, error) {
+	return run(dir, cmdTimeout, "ls-remote", "--get-url", "origin")
+}
+
+// RemoteURL returns origin's URL as configured (url.*.insteadOf rewrites
+// are not applied, so it names the repository the user cloned).
+func RemoteURL(dir string) (string, error) {
+	return run(dir, cmdTimeout, "config", "--get", "remote.origin.url")
 }
 
 // ResolveRef prefers origin/<name>, then the local <name>. Use it for the

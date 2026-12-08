@@ -20,6 +20,7 @@ import (
 
 	"github.com/aldeeyar/deez-review/internal/agent"
 	"github.com/aldeeyar/deez-review/internal/engine"
+	"github.com/aldeeyar/deez-review/internal/ghpr"
 	"github.com/aldeeyar/deez-review/internal/gitx"
 	"github.com/aldeeyar/deez-review/internal/store"
 )
@@ -38,6 +39,29 @@ var (
 
 // ErrUnknownEngine means a review names an engine this build cannot run.
 var ErrUnknownEngine = errors.New("unknown engine")
+
+// PRRepoError means a PR link points at another repository than the one
+// the review runs in.
+type PRRepoError struct {
+	PR     string // owner/repo of the PR
+	Remote string // origin of the local repository
+}
+
+func (e *PRRepoError) Error() string {
+	return fmt.Sprintf("this pull request is in %s, but origin here is %s; run deez-review inside a clone of %s", e.PR, e.Remote, e.PR)
+}
+
+// PRFetchError means the PR's head could not be fetched from origin.
+type PRFetchError struct {
+	Number int
+	Err    error
+}
+
+func (e *PRFetchError) Error() string {
+	return fmt.Sprintf("could not fetch pull request #%d from origin: %v", e.Number, e.Err)
+}
+
+func (e *PRFetchError) Unwrap() error { return e.Err }
 
 // NewReview is the input for Create.
 type NewReview struct {
@@ -76,6 +100,7 @@ type Runner struct {
 // It does not start the review; call Run or StartBackground.
 func (r *Runner) Create(in NewReview) (*store.Meta, error) {
 	branch, base := strings.TrimSpace(in.Branch), strings.TrimSpace(in.Base)
+	description := strings.TrimSpace(in.Description)
 	if branch == "" {
 		return nil, ErrNoBranch
 	}
@@ -83,10 +108,23 @@ func (r *Runner) Create(in NewReview) (*store.Meta, error) {
 	if err != nil {
 		return nil, err
 	}
+	var prURL, prTitle string
+	prText := false
+	if pr, ok := ghpr.Parse(branch); ok {
+		info, err := fetchPR(repo, pr)
+		if err != nil {
+			return nil, err
+		}
+		branch, prURL, prTitle = pr.Branch(), pr.URL(), info.Title
+		base = cmp.Or(base, info.BaseRefName)
+		if description == "" {
+			description, prText = info.Description(), info.Description() != ""
+		}
+	}
 	if base == "" {
 		base = gitx.DefaultBase(repo)
 	}
-	if err := resolveBoth(repo, branch, base); err != nil {
+	if err := resolveBoth(repo, branch, base, prURL != ""); err != nil {
 		return nil, err
 	}
 	eng := engine.Or(firstNonEmpty(in.Engine, r.Engine))
@@ -122,7 +160,10 @@ func (r *Runner) Create(in NewReview) (*store.Meta, error) {
 		Repo:        repo,
 		Branch:      branch,
 		Base:        base,
-		Description: strings.TrimSpace(in.Description),
+		Description: description,
+		PR:          prURL,
+		PRTitle:     prTitle,
+		PRText:      prText,
 		Model:       strings.TrimSpace(in.Model),
 		Language:    lang,
 		Agents:      agents,
@@ -138,10 +179,34 @@ func (r *Runner) Create(in NewReview) (*store.Meta, error) {
 	return m, nil
 }
 
-// resolveBoth checks that both refs exist, fetching once if needed.
-func resolveBoth(repo, branch, base string) error {
+// fetchPR checks that the PR belongs to repo's origin and fetches its head;
+// gh, when it is there, adds the base branch, title and description.
+func fetchPR(repo string, pr ghpr.PR) (ghpr.Info, error) {
+	remote, err := gitx.RemoteURL(repo)
+	if err != nil || !ghpr.SameRepo(remote, pr) && !sameRepoResolved(repo, remote, pr) {
+		return ghpr.Info{}, &PRRepoError{PR: pr.Owner + "/" + pr.Repo, Remote: cmp.Or(ghpr.Redact(remote), "-")}
+	}
+	if err := gitx.FetchPR(repo, pr.Number); err != nil {
+		return ghpr.Info{}, &PRFetchError{Number: pr.Number, Err: err}
+	}
+	info, _ := ghpr.View(pr) // optional
+	return info, nil
+}
+
+// sameRepoResolved retries the origin check through aliases: url.insteadOf
+// rewrites and ssh host aliases (Host github-work → HostName github.com).
+func sameRepoResolved(repo, remote string, pr ghpr.PR) bool {
+	if expanded, err := gitx.ExpandedRemoteURL(repo); err == nil && ghpr.SameRepo(expanded, pr) {
+		return true
+	}
+	return ghpr.SameRepoViaSSH(remote, pr, ghpr.SSHHostname)
+}
+
+// resolveBoth checks that both refs exist, fetching once if needed. A PR's
+// head was just fetched; only its base may still be missing.
+func resolveBoth(repo, branch, base string, isPR bool) error {
 	check := func() error {
-		if _, err := gitx.ResolveBranch(repo, branch); err != nil {
+		if _, err := resolveBranch(repo, branch, isPR); err != nil {
 			return err
 		}
 		_, err := gitx.ResolveRef(repo, base)
@@ -150,8 +215,21 @@ func resolveBoth(repo, branch, base string) error {
 	if check() == nil {
 		return nil
 	}
-	_ = gitx.Fetch(repo, branch, base) // best effort
+	if isPR {
+		_ = gitx.Fetch(repo, base) // best effort
+	} else {
+		_ = gitx.Fetch(repo, branch, base)
+	}
 	return check()
+}
+
+// resolveBranch picks the ref to review. A PR is always its fetched head,
+// origin/pr/<n>, never a local branch that happens to share the name.
+func resolveBranch(repo, branch string, isPR bool) (string, error) {
+	if isPR {
+		return gitx.ResolveRef(repo, "origin/"+branch)
+	}
+	return gitx.ResolveBranch(repo, branch)
 }
 
 // StartBackground launches `<exe> worker <id>` detached from the terminal,
@@ -223,8 +301,14 @@ func (r *Runner) Run(ctx context.Context, id string) (*store.Meta, error) {
 }
 
 func (r *Runner) review(ctx context.Context, m *store.Meta) error {
-	_ = gitx.Fetch(m.Repo, m.Branch, m.Base) // best effort
-	branchRef, err := gitx.ResolveBranch(m.Repo, m.Branch)
+	// Best effort: offline, or a local-only branch.
+	if pr, ok := ghpr.Parse(m.PR); ok {
+		_ = gitx.FetchPR(m.Repo, pr.Number)
+		_ = gitx.Fetch(m.Repo, m.Base)
+	} else {
+		_ = gitx.Fetch(m.Repo, m.Branch, m.Base)
+	}
+	branchRef, err := resolveBranch(m.Repo, m.Branch, m.PR != "")
 	if err != nil {
 		return err
 	}
@@ -239,7 +323,7 @@ func (r *Runner) review(ctx context.Context, m *store.Meta) error {
 	if err != nil {
 		return err
 	}
-	prompt := ReviewPrompt(branchRef, baseRef, m.Description, m.Language)
+	prompt := ReviewPrompt(branchRef, baseRef, m.Description, m.PRText, m.Language)
 	if m.Strategy == agent.StrategyParallel && len(m.Agents) > 1 {
 		report, err := r.reviewParallel(ctx, eng, m, prompt)
 		if err != nil {
@@ -380,6 +464,10 @@ func (r *Runner) ask(ctx context.Context, m *store.Meta, question string) (strin
 		res, err = eng.Resume(ctx, req)
 	}
 	if errors.Is(err, engine.ErrSessionNotFound) {
+		// A plain "git fetch" with fetch.prune drops origin/pr/<n>.
+		if pr, ok := ghpr.Parse(m.PR); ok {
+			_ = gitx.FetchPR(m.Repo, pr.Number) // best effort
+		}
 		report, rerr := r.Store.Report(m.ID)
 		if rerr != nil {
 			return "", rerr

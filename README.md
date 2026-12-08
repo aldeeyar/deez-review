@@ -9,7 +9,7 @@ Review git branches with [Claude Code](https://docs.claude.com/en/docs/claude-co
 - **Claude or Codex**: pick the engine in the settings (`s` in the TUI) and switch any time; each review remembers which one made it.
 - **Follow-up questions** go to the same session as the review, so the reviewer remembers what it found. If that session is gone (old sessions get deleted), a new one starts with the report as context.
 - **Any agents and model**: a read-only reviewer is built in, plus popular open-source review agents; you can pick one or several (merged or in parallel), including your own Claude Code agents, for Claude and for Codex. The model can be picked per review.
-- **English or Russian** interface and reports.
+- **English, Russian or Dutch** interface and reports.
 
 ## Requirements
 
@@ -52,6 +52,7 @@ Inside a git repository:
 deez-review                          # open the TUI
 deez-review feature/login            # review a branch against the default branch, print the report
 deez-review feature/login develop    # ...against another base branch
+deez-review https://github.com/acme/app/pull/42  # review a pull request by its link
 deez-review -m sonnet feature/login  # with a specific model
 deez-review --engine codex feature/login  # with another engine for this run
 deez-review ask <id> "Why is this a bug?"
@@ -60,6 +61,12 @@ deez-review version
 ```
 
 A branch is compared with `git diff base...branch`, so only the branch's own commits are reviewed. If your local branch has commits that are not pushed yet, the local branch is reviewed; otherwise `origin/<branch>`.
+
+### Reviewing a pull request
+
+Give a PR link instead of a branch (on the command line or in the TUI's "Branch" field), inside a clone of that repository. deez-review fetches the PR's head into `origin/pr/<n>` (it works for PRs from forks too; your working tree and checked-out branch are untouched) and reviews it. Nothing is posted to the PR.
+
+If the [GitHub CLI](https://cli.github.com) (`gh`) is installed and logged in, the PR's base branch is used as the base and its title and description as the task description, unless you give your own. For GitHub Enterprise, log in with `gh auth login --hostname <your host>`. Without `gh`, PR links still work: the base is the default branch and there is no description.
 
 ### TUI keys
 
@@ -88,7 +95,7 @@ Change the settings in the TUI (`s`) or edit `~/.config/deez-review/config.json`
 
 | Key | Meaning |
 |---|---|
-| `language` | `en` or `ru`: interface and report language |
+| `language` | `en`, `ru` or `nl` (Dutch): interface and report language |
 | `engine` | `claude` or `codex`: which CLI reviews new branches. Follow-up questions always go to the engine that made the review |
 | `multi_agent` | `merge` or `parallel`: how several agents work together (see below) |
 | `claude.agents` | `[]` uses the built-in reviewer. Names of [built-in agents](#built-in-agents) or your Claude Code agents from `~/.claude/agents`, the repository's `.claude/agents`, or a plugin (`plugin:agent`, only alone). The old `"agent": "name"` is still read |

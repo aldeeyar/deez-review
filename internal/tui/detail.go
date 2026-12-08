@@ -11,6 +11,7 @@ import (
 
 	"github.com/aldeeyar/deez-review/internal/agent"
 	"github.com/aldeeyar/deez-review/internal/engine"
+	"github.com/aldeeyar/deez-review/internal/ghpr"
 	"github.com/aldeeyar/deez-review/internal/i18n"
 	"github.com/aldeeyar/deez-review/internal/store"
 )
@@ -100,6 +101,9 @@ func (d *detailState) render(m *Model) string {
 	var md strings.Builder
 	s := m.s
 	meta := d.meta
+	if meta.PR != "" {
+		md.WriteString(meta.PR + "\n\n")
+	}
 	if meta.Description != "" {
 		md.WriteString("## " + s.TaskHeading + "\n\n" + meta.Description + "\n\n---\n\n")
 	}
@@ -203,7 +207,7 @@ func (m *Model) viewDetail() string {
 		return b.String()
 	}
 	meta := d.meta
-	head := fmt.Sprintf("%s → %s", meta.Branch, meta.Base)
+	head := fmt.Sprintf("%s → %s", prLabel(meta), meta.Base)
 	eng := engine.Or(meta.Engine)
 	sub := fmt.Sprintf("%s · %s · %s · %s · %s · %s", repoName(meta.Repo), eng, fmt.Sprintf(m.s.HeaderModelF, m.modelLabel(eng, meta.Model)), m.agentsLabel(meta), meta.CreatedAt.Format(m.s.DateFormat), m.statusText(meta.Status))
 	b.WriteString(truncate(styleTitle.Render(head)+"  "+m.statusIcon(meta.Status)+"  "+styleDim.Render(sub), m.width) + "\n")
@@ -245,6 +249,20 @@ func (m *Model) agentsLabel(meta *store.Meta) string {
 	label := strings.Join(meta.Agents, " + ")
 	if len(meta.Agents) > 1 && meta.Strategy == agent.StrategyParallel {
 		label += " (" + m.s.StrategyParallel + ")"
+	}
+	return label
+}
+
+// prLabel names what was reviewed: the branch, or "PR #n: title" for a
+// pull request.
+func prLabel(meta *store.Meta) string {
+	pr, ok := ghpr.Parse(meta.PR)
+	if !ok {
+		return meta.Branch
+	}
+	label := fmt.Sprintf("PR #%d", pr.Number)
+	if meta.PRTitle != "" {
+		label += ": " + meta.PRTitle
 	}
 	return label
 }

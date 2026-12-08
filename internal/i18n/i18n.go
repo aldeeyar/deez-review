@@ -1,4 +1,4 @@
-// Package i18n holds every user-facing string in English and Russian.
+// Package i18n holds every user-facing string in English, Russian and Dutch.
 // Strings is a struct, not a map, so the compiler catches a missing
 // translation and the test catches an empty one.
 package i18n
@@ -97,6 +97,8 @@ type Strings struct {
 	ErrBranchMissingF string
 	ErrNotDone        string
 	ErrEmptyQuestion  string
+	ErrPRRepoF        string
+	ErrPRFetchF       string
 
 	// CLI.
 	CLIStartingF string
@@ -124,6 +126,8 @@ type Strings struct {
 	PathWarnF            string
 	DoctorOK             string
 	DoctorFailed         string
+	GHOKF                string
+	GHMissing            string
 	AgentMissingRunErrF  string
 	AgentUnusableF       string
 	ClaudeMissingRunHint string
@@ -160,7 +164,7 @@ var en = Strings{
 	FieldModel:        "Model",
 	FieldDesc:         "Task description",
 	PlaceholderRepo:   "path to a git repository",
-	PlaceholderBranch: "e.g. feature/login",
+	PlaceholderBranch: "branch or PR link, e.g. feature/login",
 	PlaceholderDesc:   "optional: what the change should do (paste the ticket text)",
 	ModelFromAgent:    "agent's",
 	ModelDefault:      "default",
@@ -205,6 +209,8 @@ var en = Strings{
 	ErrBranchMissingF: "branch %q not found locally or on origin",
 	ErrNotDone:        "you can ask questions only about a finished review",
 	ErrEmptyQuestion:  "empty question",
+	ErrPRRepoF:        "this pull request is in %s, but origin here is %s; run deez-review inside a clone of %s",
+	ErrPRFetchF:       "could not fetch pull request #%d from origin: %v",
 
 	CLIStartingF: "Reviewing %s → %s with %s, model %s (id %s)...\n",
 
@@ -230,6 +236,8 @@ var en = Strings{
 	PathWarnF:            "%s is not in PATH; add it to run deez-review from anywhere",
 	DoctorOK:             "All set. Run deez-review inside a git repository.",
 	DoctorFailed:         "Fix the problems above and run deez-review doctor again.",
+	GHOKF:                "gh: %s (PR links get their base branch and description)",
+	GHMissing:            "gh not found: optional; PR links still work, reviewed against the default branch and without the PR description",
 	AgentMissingRunErrF:  "agent %q not found in ~/.claude/agents or %s/.claude/agents; fix it in the settings (s in the TUI) or in %s; empty means the built-in reviewer",
 	AgentUnusableF:       "agent %q cannot be used (%v): a plugin agent works only alone and only with Claude; pick another one in the settings",
 	ClaudeMissingRunHint: "run deez-review doctor for details",
@@ -266,7 +274,7 @@ var ru = Strings{
 	FieldModel:        "Модель",
 	FieldDesc:         "Описание задачи",
 	PlaceholderRepo:   "путь к git-репозиторию",
-	PlaceholderBranch: "например feature/login",
+	PlaceholderBranch: "ветка или ссылка на PR, например feature/login",
 	PlaceholderDesc:   "необязательно: что должна делать задача (можно вставить текст из тикета)",
 	ModelFromAgent:    "из агента",
 	ModelDefault:      "по умолчанию",
@@ -311,6 +319,8 @@ var ru = Strings{
 	ErrBranchMissingF: "ветка %q не найдена ни локально, ни в origin",
 	ErrNotDone:        "вопросы можно задавать только по завершённому ревью",
 	ErrEmptyQuestion:  "пустой вопрос",
+	ErrPRRepoF:        "этот pull request в %s, а origin здесь — %s; запустите deez-review в клоне %s",
+	ErrPRFetchF:       "не удалось получить pull request #%d из origin: %v",
 
 	CLIStartingF: "Ревью %s → %s через %s, модель %s (id %s)...\n",
 
@@ -336,15 +346,130 @@ var ru = Strings{
 	PathWarnF:            "%s нет в PATH; добавьте, чтобы запускать deez-review из любой папки",
 	DoctorOK:             "Всё готово. Запускайте deez-review внутри git-репозитория.",
 	DoctorFailed:         "Исправьте проблемы выше и снова запустите deez-review doctor.",
+	GHOKF:                "gh: %s (у ссылок на PR берутся базовая ветка и описание)",
+	GHMissing:            "gh не найден: не обязателен; ссылки на PR работают, но сравнение идёт с веткой по умолчанию и без описания PR",
 	AgentMissingRunErrF:  "агент %q не найден ни в ~/.claude/agents, ни в %s/.claude/agents; исправьте его в настройках (s в TUI) или в %s; пусто — встроенный ревьюер",
 	AgentUnusableF:       "агента %q нельзя использовать (%v): агент из плагина работает только один и только с Claude; выберите другого в настройках",
 	ClaudeMissingRunHint: "подробности: deez-review doctor",
 }
 
+var nl = Strings{
+	ReportLanguage: "Dutch",
+	YesKeys:        []string{"y", "j"},
+
+	ListTitle:         "Reviews",
+	ListEmpty:         "Nog geen reviews. Druk op n om er een te starten.",
+	ListHelp:          "n nieuw · enter openen · d verwijderen · s instellingen · r vernieuwen · q afsluiten",
+	ListDeleted:       "verwijderd",
+	ListDeleteErrF:    "kon niet verwijderen: %s",
+	ListStopErrF:      "kon de review niet stoppen: %s",
+	ListReadErrF:      "kon de geschiedenis niet lezen: %s",
+	ConfirmDeleteF:    "Review %s → %s verwijderen? (j/n)",
+	ConfirmStopDelF:   "Review %s → %s loopt nog. Stoppen en verwijderen? (j/n)",
+	StatusRunning:     "bezig",
+	StatusDone:        "klaar",
+	StatusFailed:      "mislukt",
+	AgoJustNow:        "zojuist",
+	AgoMinutesF:       "%dm geleden",
+	AgoHoursF:         "%du geleden",
+	AgoDaysF:          "%dd geleden",
+	QuitPending:       "Er wordt nog een vraag beantwoord; het antwoord gaat verloren als je afsluit.",
+	QuitConfirm:       "Afsluiten? (j/n)",
+	AnswerInterrupted: "antwoord onderbroken: de TUI werd gesloten voordat het binnenkwam",
+
+	FormTitle:         "Nieuwe review",
+	FieldRepo:         "Repository",
+	FieldBranch:       "Branch",
+	FieldBase:         "Vergelijken met",
+	FieldModel:        "Model",
+	FieldDesc:         "Taakomschrijving",
+	PlaceholderRepo:   "pad naar een git-repository",
+	PlaceholderBranch: "branch of PR-link, bijv. feature/login",
+	PlaceholderDesc:   "optioneel: wat de wijziging moet doen (plak de tekst van het ticket)",
+	ModelFromAgent:    "van de agent",
+	ModelDefault:      "standaard",
+	FormBusy:          "branches controleren en de review starten…",
+	HelpForm:          "tab/↑↓ veld · enter volgende · ctrl+s starten · esc terug",
+	HelpFormBase:      "enter starten · tab/↑↓ veld (model, omschrijving) · ctrl+s starten · esc terug",
+	HelpFormModel:     "←→ model kiezen · enter starten · tab/↑↓ veld · esc terug",
+	HelpFormDesc:      "tab/shift+tab veld · ctrl+s starten · esc terug",
+
+	SettingsTitle:      "Instellingen",
+	FieldEngine:        "Review met",
+	FieldLanguage:      "Taal",
+	FieldAgents:        "Agents",
+	FieldStrategy:      "Meerdere agents",
+	StrategyMerge:      "samenvoegen tot één reviewer",
+	StrategyParallel:   "elk apart, één rapport",
+	StrategyOneAgent:   "(telt bij 2+ agents)",
+	HelpSettingsAgents: "←→ cursor · spatie aan/uit (niets aangevinkt = ingebouwd) · enter op eigen… om een naam te typen · tab/↑↓ veld · ctrl+s opslaan · esc terug",
+	AgentCodexNote:     "Codex heeft geen agents: het volgt de instructies van de gekozen agents (plugin-agents werken niet)",
+	HelpSettings:       "←→ kiezen · tab/↑↓ veld · enter/ctrl+s opslaan · esc terug",
+	AgentBuiltinLabel:  "ingebouwd",
+	CustomChoice:       "eigen…",
+	HelpSettingsInput:  "typ een naam (bijv. plugin:agent of een volledige modelnaam) · enter ok · esc annuleren",
+	SettingsSavedF:     "instellingen opgeslagen in %s",
+	SettingsSaveErrF:   "kon de instellingen niet opslaan: %s",
+
+	AskPlaceholder:   "Stel een vraag over de review… (enter om te versturen, alt+enter voor een nieuwe regel)",
+	TaskHeading:      "Taakomschrijving",
+	ReviewRunning:    "_De review loopt. Je kunt de TUI sluiten; hij gaat op de achtergrond door._",
+	ReviewFailed:     "**De review is mislukt:**",
+	QuestionsHeading: "Vragen",
+	You:              "Jij",
+	ErrorLabel:       "Fout",
+	HeaderModelF:     "model: %s",
+	DateFormat:       "02-01 15:04",
+	Answering:        "bezig met antwoorden…",
+	HelpDetail:       "↑↓/pgup/pgdn scrollen · esc terug",
+	HelpDetailAsk:    "enter vragen · tab wissel invoer/tekst · pgup/pgdn scrollen · esc terug",
+	HelpBack:         "esc terug",
+
+	ErrNoBranch:       "vul een branch in",
+	ErrBranchMissingF: "branch %q niet gevonden, lokaal noch op origin",
+	ErrNotDone:        "je kunt alleen vragen stellen over een afgeronde review",
+	ErrEmptyQuestion:  "lege vraag",
+	ErrPRRepoF:        "deze pull request staat in %s, maar origin is hier %s; start deez-review in een clone van %s",
+	ErrPRFetchF:       "kon pull request #%d niet ophalen van origin: %v",
+
+	CLIStartingF: "Review van %s → %s met %s, model %s (id %s)...\n",
+
+	DoctorFirstRun:       "Eerste start: de omgeving wordt gecontroleerd.",
+	ClaudeOKF:            "Claude Code CLI: %s",
+	ClaudeMissing:        "Claude Code CLI niet gevonden in PATH. Installeer het: https://docs.claude.com/en/docs/claude-code/setup",
+	CodexOKF:             "Codex CLI: %s",
+	CodexMissing:         "Codex CLI niet gevonden in PATH. Installeer het: https://github.com/openai/codex",
+	GitOK:                "git gevonden",
+	GitMissing:           "git niet gevonden in PATH",
+	DirsOKF:              "config: %s · data: %s",
+	DirsErrF:             "kan de mappen niet aanmaken: %s",
+	MigratedF:            "reviewgeschiedenis verplaatst van %s naar %s",
+	MigrateSkippedF:      "reviewgeschiedenis niet verplaatst: %s",
+	PressEnter:           "Druk op Enter om deez-review te openen…",
+	ConfigCreatedF:       "config %s aangemaakt",
+	ConfigExistsF:        "config %s",
+	ConfigErrF:           "config: %s",
+	AgentBuiltin:         "agent: ingebouwde reviewer (kies je eigen Claude-agent in de instellingen: s in de TUI)",
+	AgentDetectedF:       "agent: je agent %q gevonden en in de config gezet",
+	AgentOKF:             "agent: %s",
+	AgentMissingF:        "agent %q niet gevonden in ~/.claude/agents; hij kan nog uit een plugin of uit .claude/agents van een repository komen",
+	PathWarnF:            "%s staat niet in PATH; voeg het toe om deez-review overal te kunnen starten",
+	DoctorOK:             "Alles klaar. Start deez-review in een git-repository.",
+	DoctorFailed:         "Los de problemen hierboven op en voer deez-review doctor opnieuw uit.",
+	GHOKF:                "gh: %s (PR-links krijgen hun basisbranch en omschrijving)",
+	GHMissing:            "gh niet gevonden: optioneel; PR-links werken nog, vergeleken met de standaardbranch en zonder PR-omschrijving",
+	AgentMissingRunErrF:  "agent %q niet gevonden in ~/.claude/agents of %s/.claude/agents; pas het aan in de instellingen (s in de TUI) of in %s; leeg betekent de ingebouwde reviewer",
+	AgentUnusableF:       "agent %q kan niet worden gebruikt (%v): een plugin-agent werkt alleen in zijn eentje en alleen met Claude; kies een andere in de instellingen",
+	ClaudeMissingRunHint: "voer deez-review doctor uit voor details",
+}
+
 // For returns the strings for lang, falling back to English.
 func For(lang string) *Strings {
-	if lang == "ru" {
+	switch lang {
+	case "ru":
 		return &ru
+	case "nl":
+		return &nl
 	}
 	return &en
 }
@@ -366,6 +491,14 @@ func (s *Strings) Error(err error) string {
 		return s.ErrNotDone
 	case errors.Is(err, runner.ErrEmptyQuestion):
 		return s.ErrEmptyQuestion
+	}
+	var repoErr *runner.PRRepoError
+	var fetchErr *runner.PRFetchError
+	switch {
+	case errors.As(err, &repoErr):
+		return fmt.Sprintf(s.ErrPRRepoF, repoErr.PR, repoErr.Remote, repoErr.PR)
+	case errors.As(err, &fetchErr):
+		return fmt.Sprintf(s.ErrPRFetchF, fetchErr.Number, fetchErr.Err)
 	}
 	return err.Error()
 }

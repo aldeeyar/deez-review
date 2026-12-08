@@ -195,7 +195,7 @@ func TestReviewPrompt(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p := ReviewPrompt("origin/feat", "origin/main", tt.description, "Russian")
+			p := ReviewPrompt("origin/feat", "origin/main", tt.description, false, "Russian")
 			for _, want := range []string{"git diff origin/main...origin/feat", "git show origin/feat:<path>", "in Russian"} {
 				if !strings.Contains(p, want) {
 					t.Errorf("prompt lacks %q", want)

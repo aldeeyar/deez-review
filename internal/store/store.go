@@ -49,6 +49,9 @@ type Meta struct {
 	Branch      string    `json:"branch"`
 	Base        string    `json:"base"`
 	Description string    `json:"description,omitempty"`
+	PR          string    `json:"pr,omitempty"`       // pull request link, if reviewed by one; Branch is then "pr/<n>"
+	PRTitle     string    `json:"pr_title,omitempty"` // from gh, when available
+	PRText      bool      `json:"pr_text,omitempty"`  // Description is the PR's title and body (its author's words)
 	Model       string    `json:"model,omitempty"`    // "" = the agent's own model
 	Language    string    `json:"language,omitempty"` // report language name, e.g. "English"
 	Agent       string    `json:"agent,omitempty"`    // before several agents; read into Agents

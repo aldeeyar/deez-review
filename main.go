@@ -2,7 +2,7 @@
 // lets you ask follow-up questions about each review.
 //
 //	deez-review                               open the TUI
-//	deez-review [-m model] <branch> [base]    review a branch, print the report
+//	deez-review [-m model] <branch|PR link> [base]   review a branch or pull request, print the report
 //	deez-review ask <id> <question>           ask about a saved review
 //	deez-review doctor                        check the environment
 //	deez-review version                       print the version
@@ -43,17 +43,17 @@ import (
 var version = ""
 
 const usage = `usage:
-  deez-review                              open the TUI
-  deez-review [-m model] <branch> [base]   review a branch and print the report
-  deez-review ask <id> <question>          ask a follow-up question about a saved review
-  deez-review doctor                       check the environment and create the config
-  deez-review version                      print the version
+  deez-review                                      open the TUI
+  deez-review [-m model] <branch|PR link> [base]   review a branch or a pull request (by its link) and print the report
+  deez-review ask <id> <question>                  ask a follow-up question about a saved review
+  deez-review doctor                               check the environment and create the config
+  deez-review version                              print the version
 
 flags:
   -m, --model   model name, e.g. opus or sonnet for Claude
                 (default: the engine's model in the config, else the agent's)
   --engine      claude or codex (default: "engine" in the config)
-  --lang        en or ru (default: "language" in the config)
+  --lang        en, ru or nl (default: "language" in the config)
 
 settings: press s in the TUI, or edit %s`
 
@@ -307,6 +307,11 @@ func checkText(s *i18n.Strings, c setup.Check) string {
 			return s.CodexMissing + " (" + c.Arg + ")"
 		}
 		return s.CodexMissing
+	case setup.CheckGH:
+		if c.Status == setup.OK {
+			return fmt.Sprintf(s.GHOKF, c.Arg)
+		}
+		return s.GHMissing
 	case setup.CheckGit:
 		if c.Status == setup.OK {
 			return s.GitOK
@@ -441,7 +446,7 @@ func parseReviewArgs(args []string) (model string, pos []string, err error) {
 		}
 	}
 	if len(pos) == 0 || len(pos) > 2 {
-		return "", nil, errors.New("need <branch> [base]")
+		return "", nil, errors.New("need <branch|PR link> [base]")
 	}
 	if seen && strings.TrimSpace(model) == "" {
 		return "", nil, errors.New("empty model name")
