@@ -17,9 +17,13 @@ const AllowedTools = "Read,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git s
 
 // DisallowedTools are denied even if the user's own Claude settings allow
 // them (deny rules win over allow rules and bypass mode): the reviewer
-// never edits files and never talks to GitHub, whatever a PR description
-// or the code under review asks for.
-const DisallowedTools = "Edit,Write,NotebookEdit,Bash(gh:*),Bash(git push:*)"
+// never edits files, never talks to GitHub or a database, and never builds,
+// tests or installs, whatever a bundled agent's prompt, a PR description or
+// the code under review asks for.
+const DisallowedTools = "Edit,Write,NotebookEdit,WebFetch,Bash(gh:*),Bash(git push:*),Bash(git commit:*),Bash(git checkout:*)," +
+	"Bash(curl:*),Bash(wget:*),Bash(psql:*),Bash(mysql:*),Bash(brew:*),Bash(pip:*),Bash(npm:*),Bash(npx:*),Bash(yarn:*),Bash(pnpm:*)," +
+	"Bash(cargo:*),Bash(go:*),Bash(dotnet:*),Bash(mvn:*),Bash(./mvnw:*),Bash(gradle:*),Bash(./gradlew:*),Bash(pytest:*)," +
+	"Bash(bundle:*),Bash(rails:*),Bash(bin/rails:*),Bash(rspec:*),Bash(composer:*),Bash(swift:*),Bash(flutter:*),Bash(make:*)"
 
 // ErrSessionNotFound means --resume pointed at a session claude no longer has.
 var ErrSessionNotFound = engine.ErrSessionNotFound

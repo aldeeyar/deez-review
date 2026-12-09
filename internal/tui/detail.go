@@ -243,10 +243,17 @@ func (m *Model) viewDetail() string {
 // agentsLabel names the review's agents (the built-in reviewer if none)
 // and, with several, how they were combined.
 func (m *Model) agentsLabel(meta *store.Meta) string {
-	if len(meta.Agents) == 0 {
-		return m.s.AgentBuiltinLabel
+	prefix := ""
+	if meta.Auto {
+		if len(meta.Agents) == 0 && meta.Status == store.StatusRunning {
+			return m.s.AgentAutoLabel // not picked yet
+		}
+		prefix = "auto: "
 	}
-	label := strings.Join(meta.Agents, " + ")
+	if len(meta.Agents) == 0 {
+		return prefix + m.s.AgentBuiltinLabel
+	}
+	label := prefix + strings.Join(meta.Agents, " + ")
 	if len(meta.Agents) > 1 && meta.Strategy == agent.StrategyParallel {
 		label += " (" + m.s.StrategyParallel + ")"
 	}

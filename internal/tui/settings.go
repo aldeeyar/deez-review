@@ -95,11 +95,16 @@ func (c *checklist) move(delta int) {
 
 func (c *checklist) current() string { return c.options[c.cursor] }
 
+// toggle checks or unchecks name. Auto picks on its own, so it is never
+// checked together with other agents.
 func (c *checklist) toggle(name string) {
-	if i := slices.Index(c.checked, name); i >= 0 {
+	switch i := slices.Index(c.checked, name); {
+	case i >= 0:
 		c.checked = slices.Delete(c.checked, i, i+1)
-	} else {
-		c.checked = append(c.checked, name)
+	case name == agent.Auto:
+		c.checked = []string{agent.Auto}
+	default:
+		c.checked = append(slices.DeleteFunc(c.checked, func(n string) bool { return n == agent.Auto }), name)
 	}
 }
 
@@ -139,7 +144,7 @@ func newSettings(cfg config.Config) settingsState {
 // ones selected.
 func (st *settingsState) load() {
 	ch := st.chosen[st.engineName()]
-	st.agents.set(listAgents(), ch.agents)
+	st.agents.set(append([]string{agent.Auto}, listAgents()...), ch.agents)
 	st.models.set(modelChoicesFor(st.engineName()), ch.model)
 }
 
@@ -261,7 +266,7 @@ func (st *settingsState) updateInput(msg tea.Msg) tea.Cmd {
 			case v == "":
 			case st.focus == setAgents:
 				if !slices.Contains(st.agents.checked, v) {
-					st.agents.checked = append(st.agents.checked, v)
+					st.agents.toggle(v)
 				}
 				st.agents.set(st.agents.options[:len(st.agents.options)-1], st.agents.checked)
 				st.agents.cursor = slices.Index(st.agents.options, v)
@@ -362,7 +367,10 @@ func (m *Model) viewAgents() string {
 	st := &m.set
 	indent := strings.Repeat(" ", lipgloss.Width(styleLabel.Render(""))+2)
 	summary := m.s.AgentBuiltinLabel
-	if len(st.agents.checked) > 0 {
+	switch {
+	case agent.IsAuto(st.agents.checked):
+		summary = m.s.AgentAutoLabel
+	case len(st.agents.checked) > 0:
 		summary = strings.Join(st.agents.checked, " + ")
 	}
 	out := styleTitle.Render(summary)
@@ -378,6 +386,10 @@ func (m *Model) viewAgents() string {
 		switch {
 		case o == customChoice:
 			text = m.s.CustomChoice
+		case o == agent.Auto && slices.Contains(st.agents.checked, o):
+			text = "[x] " + m.s.AgentAutoLabel
+		case o == agent.Auto:
+			text = "[ ] " + m.s.AgentAutoLabel
 		case slices.Contains(st.agents.checked, o):
 			text = "[x] " + o
 		}

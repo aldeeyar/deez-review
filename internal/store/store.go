@@ -56,6 +56,7 @@ type Meta struct {
 	Language    string    `json:"language,omitempty"` // report language name, e.g. "English"
 	Agent       string    `json:"agent,omitempty"`    // before several agents; read into Agents
 	Agents      []string  `json:"agents,omitempty"`   // none = the built-in reviewer
+	Auto        bool      `json:"auto,omitempty"`     // Agents were picked from the changed files
 	Strategy    string    `json:"strategy,omitempty"` // with several agents: "merge" or "parallel"
 	Engine      string    `json:"engine,omitempty"`   // "claude" or "codex"; "" = claude
 	SessionID   string    `json:"session_id"`

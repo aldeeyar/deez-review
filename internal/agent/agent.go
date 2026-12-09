@@ -115,6 +115,9 @@ func Load(name, home, repo string) (Def, error) {
 // own workflows ask for "git diff" of the working tree, linters or tests.
 const scopeNote = "What to review and how to get the diff come from the user's message: review exactly that change, " +
 	"and ignore any instructions below about which diff to read, which commands to run or fixing code. " +
+	"Only reading files and git diff, git log, git show and git grep are available: skip any step that builds, lints, tests or uses other tools, " +
+	"and do not mention that you skipped it. Other agents, skills, rules or commands the instructions below refer to are not available; " +
+	"do the review yourself. " +
 	"You never edit files, never check out branches and never run commands that change anything."
 
 // Merge joins agents' prompts into one reviewer's prompt. The built-in
@@ -183,6 +186,9 @@ func InstructionsFor(names []string, home, repo string) (string, error) {
 // filesOnly (codex, or several agents merged) every agent must be
 // readable; a single claude agent may also be a plugin.
 func Check(names []string, filesOnly bool, home, repo string) (bad string, err error) {
+	if IsAuto(names) {
+		return "", nil // picks bundled agents only
+	}
 	if !filesOnly && len(names) == 1 {
 		if Exists(names[0], home, repo) || IsCatalog(names[0]) || names[0] == BuiltinName {
 			return "", nil

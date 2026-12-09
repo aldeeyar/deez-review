@@ -137,6 +137,9 @@ func (s sectionFile) config() EngineConfig {
 
 // CleanAgents trims names and drops empty and repeated ones.
 func CleanAgents(names []string) []string {
+	if slices.Contains(names, agent.Auto) {
+		return []string{agent.Auto} // auto picks on its own
+	}
 	var out []string
 	for _, n := range names {
 		if n = strings.TrimSpace(n); n != "" && !slices.Contains(out, n) {

@@ -139,12 +139,18 @@ func (r *Runner) Create(in NewReview) (*store.Meta, error) {
 	if configured {
 		agents = slices.Clone(r.Agents)
 	}
-	if len(agents) > 1 {
+	auto := agent.IsAuto(agents)
+	if auto {
+		agents = nil // picked when the review runs, from the changed files
+	}
+	if len(agents) > 1 || auto {
 		strategy = cmp.Or(r.Strategy, agent.StrategyMerge)
 	}
 	sessionID := ""
-	if eng == engine.Claude && strategy != agent.StrategyParallel {
-		sessionID = uuid.NewString() // claude takes our session ID
+	// Claude takes our session ID. A parallel review has one session per
+	// agent; auto knows how many only when it runs, and clears it then.
+	if eng == engine.Claude && (strategy != agent.StrategyParallel || auto) {
+		sessionID = uuid.NewString()
 	}
 	if configured && r.CheckAgent != nil {
 		if err := r.CheckAgent(repo); err != nil {
@@ -167,6 +173,7 @@ func (r *Runner) Create(in NewReview) (*store.Meta, error) {
 		Model:       strings.TrimSpace(in.Model),
 		Language:    lang,
 		Agents:      agents,
+		Auto:        auto,
 		Strategy:    strategy,
 		Engine:      eng,
 		// Codex picks its own and it is saved after the review; a parallel
@@ -177,6 +184,27 @@ func (r *Runner) Create(in NewReview) (*store.Meta, error) {
 		return nil, err
 	}
 	return m, nil
+}
+
+// pickAgents chooses the reviewers for an auto review from the changed
+// files and saves them, so the header and follow-up questions use them.
+func (r *Runner) pickAgents(m *store.Meta, baseRef, branchRef string) error {
+	changes, err := gitx.Changes(m.Repo, baseRef, branchRef)
+	if err != nil {
+		return fmt.Errorf("list changed files: %w", err)
+	}
+	files := make([]agent.FileChange, len(changes))
+	for i, c := range changes {
+		files[i] = agent.FileChange{Path: c.Path, Lines: c.Lines}
+	}
+	m.Agents = agent.Pick(files)
+	switch {
+	case len(m.Agents) < 2:
+		m.Strategy = ""
+	case m.Strategy == agent.StrategyParallel:
+		m.SessionID = "" // one session per agent; follow-ups start a new one
+	}
+	return r.Store.Save(m)
 }
 
 // fetchPR checks that the PR belongs to repo's origin and fetches its head;
@@ -315,6 +343,12 @@ func (r *Runner) review(ctx context.Context, m *store.Meta) error {
 	baseRef, err := gitx.ResolveRef(m.Repo, m.Base)
 	if err != nil {
 		return err
+	}
+
+	if m.Auto && len(m.Agents) == 0 {
+		if err := r.pickAgents(m, baseRef, branchRef); err != nil {
+			return err
+		}
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, reviewTimeout)

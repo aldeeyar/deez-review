@@ -72,6 +72,7 @@ type Strings struct {
 	AgentCodexNote     string
 	HelpSettings       string
 	AgentBuiltinLabel  string
+	AgentAutoLabel     string
 	CustomChoice       string
 	HelpSettingsInput  string
 	SettingsSavedF     string
@@ -186,6 +187,7 @@ var en = Strings{
 	AgentCodexNote:     "Codex has no agents: it follows the chosen agents' instructions (plugin agents don't work)",
 	HelpSettings:       "←→ choose · tab/↑↓ field · enter/ctrl+s save · esc back",
 	AgentBuiltinLabel:  "built-in",
+	AgentAutoLabel:     "auto (by changed files)",
 	CustomChoice:       "custom…",
 	HelpSettingsInput:  "type a name (e.g. plugin:agent or a full model name) · enter ok · esc cancel",
 	SettingsSavedF:     "settings saved to %s",
@@ -296,6 +298,7 @@ var ru = Strings{
 	AgentCodexNote:     "У Codex нет агентов: он следует инструкциям выбранных агентов (агенты плагинов не подходят)",
 	HelpSettings:       "←→ выбрать · tab/↑↓ поле · enter/ctrl+s сохранить · esc назад",
 	AgentBuiltinLabel:  "встроенный",
+	AgentAutoLabel:     "авто (по изменённым файлам)",
 	CustomChoice:       "своё…",
 	HelpSettingsInput:  "введите имя (например plugin:agent или полное имя модели) · enter ок · esc отмена",
 	SettingsSavedF:     "настройки сохранены в %s",
@@ -406,6 +409,7 @@ var nl = Strings{
 	AgentCodexNote:     "Codex heeft geen agents: het volgt de instructies van de gekozen agents (plugin-agents werken niet)",
 	HelpSettings:       "←→ kiezen · tab/↑↓ veld · enter/ctrl+s opslaan · esc terug",
 	AgentBuiltinLabel:  "ingebouwd",
+	AgentAutoLabel:     "auto (op gewijzigde bestanden)",
 	CustomChoice:       "eigen…",
 	HelpSettingsInput:  "typ een naam (bijv. plugin:agent of een volledige modelnaam) · enter ok · esc annuleren",
 	SettingsSavedF:     "instellingen opgeslagen in %s",

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -65,6 +66,37 @@ func FetchPR(dir string, number int) error {
 // the address git actually fetches from.
 func ExpandedRemoteURL(dir string) (string, error) {
 	return run(dir, cmdTimeout, "ls-remote", "--get-url", "origin")
+}
+
+// Change is a changed file and its added+deleted line count (1 for a
+// binary file).
+type Change struct {
+	Path  string
+	Lines int
+}
+
+// Changes lists the files changed on branch since it forked from base.
+func Changes(dir, base, branch string) ([]Change, error) {
+	// -z: paths come unquoted, whatever characters they hold.
+	out, err := run(dir, cmdTimeout, "diff", "--numstat", "-z", "--no-renames", base+"..."+branch)
+	if err != nil {
+		return nil, err
+	}
+	var changes []Change
+	for _, line := range strings.Split(out, "\x00") {
+		f := strings.SplitN(line, "\t", 3)
+		if len(f) != 3 {
+			continue
+		}
+		added, errA := strconv.Atoi(f[0])
+		deleted, errD := strconv.Atoi(f[1])
+		lines := added + deleted
+		if errA != nil || errD != nil {
+			lines = 1 // binary: "-\t-"
+		}
+		changes = append(changes, Change{Path: f[2], Lines: lines})
+	}
+	return changes, nil
 }
 
 // RemoteURL returns origin's URL as configured (url.*.insteadOf rewrites

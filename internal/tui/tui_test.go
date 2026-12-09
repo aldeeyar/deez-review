@@ -377,9 +377,9 @@ func TestSettingsSaveAndApply(t *testing.T) {
 	send(m, tea.KeyMsg{Type: tea.KeyLeft}, tea.KeyMsg{Type: tea.KeyRight}) // reload codex choices with the stubs
 	send(m, key("down"), tea.KeyMsg{Type: tea.KeyRight})                   // language → ru
 	right := tea.KeyMsg{Type: tea.KeyRight}
-	send(m, key("down"), key(" "), right, key(" ")) // agents: check code-reviewer and strict
-	send(m, key("down"), right)                     // strategy: merge → parallel
-	send(m, key("down"), right, right)              // model: default → gpt-a → gpt-x
+	send(m, key("down"), right, key(" "), right, key(" ")) // agents: skip auto, check code-reviewer and strict
+	send(m, key("down"), right)                            // strategy: merge → parallel
+	send(m, key("down"), right, right)                     // model: default → gpt-a → gpt-x
 	view := ansi.Strip(m.View())
 	for _, want := range []string{"gpt-a", "[x] code-reviewer", "[x] strict", "code-reviewer + strict"} {
 		if !strings.Contains(view, want) {
@@ -512,5 +512,32 @@ func TestSettingsCustomValue(t *testing.T) {
 	send(m, key("ctrl+s"))
 	if !slices.Equal(saved.Claude.Agents, []string{"plug:rev"}) || saved.Claude.Model != "" {
 		t.Fatalf("saved %+v", saved)
+	}
+}
+
+func TestSettingsAutoIsExclusive(t *testing.T) {
+	m, _ := newTestModel(t)
+	m.s = i18n.For("en")
+	stubAgents(t, "code-reviewer", "strict")
+	saved := config.Config{}
+	m.settings.Save = func(c config.Config) error { saved = c; return nil }
+	send(m, tea.WindowSizeMsg{Width: 160, Height: 40}, key("s"))
+	m.set.focus = setAgents
+	right := tea.KeyMsg{Type: tea.KeyRight}
+	send(m, right, key(" "), right, key(" "))                                       // code-reviewer, strict
+	send(m, tea.KeyMsg{Type: tea.KeyLeft}, tea.KeyMsg{Type: tea.KeyLeft}, key(" ")) // auto
+	if !slices.Equal(m.set.agents.checked, []string{"auto"}) {
+		t.Fatalf("auto must uncheck the rest: %q", m.set.agents.checked)
+	}
+	if !strings.Contains(ansi.Strip(m.View()), "[x] auto (by changed files)") {
+		t.Fatal("auto not shown as checked")
+	}
+	send(m, right, key(" ")) // code-reviewer unchecks auto
+	if !slices.Equal(m.set.agents.checked, []string{"code-reviewer"}) {
+		t.Fatalf("another agent must uncheck auto: %q", m.set.agents.checked)
+	}
+	send(m, tea.KeyMsg{Type: tea.KeyLeft}, key(" "), key("ctrl+s"))
+	if !slices.Equal(saved.Claude.Agents, []string{"auto"}) {
+		t.Fatalf("saved %q", saved.Claude.Agents)
 	}
 }

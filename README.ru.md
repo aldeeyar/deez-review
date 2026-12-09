@@ -105,7 +105,7 @@ deez-review version
 | `language` | `en`, `ru` или `nl` (нидерландский): язык интерфейса и отчёта |
 | `engine` | `claude` или `codex`: какой CLI ревьюит новые ветки. Вопросы по ревью всегда идут в тот движок, который его сделал |
 | `multi_agent` | `merge` или `parallel`: как работают несколько агентов (см. ниже) |
-| `claude.agents` | `[]` — встроенный ревьюер. Имена [встроенных агентов](#встроенные-агенты) или ваших агентов Claude Code из `~/.claude/agents`, из `.claude/agents` репозитория или из плагина (`plugin:agent`, только один). Старое `"agent": "имя"` тоже читается |
+| `claude.agents` | `[]` — встроенный ревьюер, `["auto"]` — [выбор по изменённым файлам](#автоматический-выбор). Имена [встроенных агентов](#встроенные-агенты) или ваших агентов Claude Code из `~/.claude/agents`, из `.claude/agents` репозитория или из плагина (`plugin:agent`, только один). Старое `"agent": "имя"` тоже читается |
 | `claude.model` | Модель Claude по умолчанию: `opus`, `sonnet`, `haiku`, `fable` или полное имя модели. `""` — модель агента; тогда форма в TUI предлагает модель вашего последнего ревью |
 | `codex.agents` | Как `claude.agents`; своих агентов у Codex нет, он следует их инструкциям. Агенты плагинов здесь не работают |
 | `codex.model` | Модель Codex по умолчанию; в настройках предлагаются модели, которые показывает ваш Codex. `""` — модель из вашего конфига Codex |
@@ -132,6 +132,30 @@ Codex работает в песочнице только для чтения.
 | `voltagent-code-reviewer` | Общий чек-лист ревью | [VoltAgent/awesome-claude-code-subagents](https://github.com/VoltAgent/awesome-claude-code-subagents) |
 
 Они работают только с инструментами на чтение, что бы ни было в их исходном frontmatter. Выберите одного или нескольких в настройках.
+
+Ревьюеры по языкам, все из [affaan-m/ECC](https://github.com/affaan-m/ECC), покрывают 15 самых используемых языков (TIOBE, декабрь 2026; без языков вроде Visual Basic и Scratch, зато с TypeScript, Kotlin и Ruby):
+
+| Агент | Языки (файлы) |
+|---|---|
+| `ecc-go-reviewer` | Go (`.go`) |
+| `ecc-python-reviewer` | Python (`.py`, `.pyi`) |
+| `ecc-typescript-reviewer` | TypeScript и JavaScript (`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`…) |
+| `ecc-java-reviewer` | Java (`.java`) |
+| `ecc-kotlin-reviewer` | Kotlin (`.kt`, `.kts`) |
+| `ecc-csharp-reviewer` | C# (`.cs`) |
+| `ecc-cpp-reviewer` | C++ и C (`.cpp`, `.cc`, `.h`, `.c`…; отдельного ревьюера для C с открытой лицензией нет) |
+| `ecc-rust-reviewer` | Rust (`.rs`) |
+| `ecc-php-reviewer` | PHP (`.php`) |
+| `ecc-ruby-reviewer` | Ruby (`.rb`, `.rake`) |
+| `ecc-swift-reviewer` | Swift (`.swift`) |
+| `ecc-flutter-reviewer` | Dart / Flutter (`.dart`) |
+| `ecc-database-reviewer` | SQL (`.sql`, с уклоном в PostgreSQL) |
+
+Некоторые из них просят запускать сборку, тесты, линтеры или запросы к базе. Ревьюер этого не может: ему доступны только чтение файлов и `git diff`, `git log`, `git show`, `git grep`, и ему сказано пропускать такие шаги.
+
+### Автоматический выбор
+
+Отметьте в настройках **авто** (`"agents": ["auto"]`), и deez-review будет сам выбирать ревьюеров для каждого ревью по изменённым файлам: каждый язык, на который приходится не меньше 10% изменённых строк, получает своего ревьюера (не больше трёх, сначала самые изменённые; vendored и сгенерированные файлы не считаются). Несколько ревьюеров объединяются по настройке «Несколько агентов». Если ни один язык не подошёл (только документация или конфиги), работает встроенный ревьюер. В шапке ревью видно, кого выбрали, например `auto: ecc-go-reviewer + ecc-database-reviewer`.
 
 ### Несколько агентов
 

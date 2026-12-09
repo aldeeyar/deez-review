@@ -124,7 +124,7 @@ Change the settings in the TUI (`s`) or edit `~/.config/deez-review/config.json`
 | `language` | `en`, `ru` or `nl` (Dutch): interface and report language |
 | `engine` | `claude` or `codex`: which CLI reviews new branches. Follow-up questions always go to the engine that made the review |
 | `multi_agent` | `merge` or `parallel`: how several agents work together (see below) |
-| `claude.agents` | `[]` uses the built-in reviewer. Names of [built-in agents](#built-in-agents) or your Claude Code agents from `~/.claude/agents`, the repository's `.claude/agents`, or a plugin (`plugin:agent`, only alone). The old `"agent": "name"` is still read |
+| `claude.agents` | `[]` uses the built-in reviewer, `["auto"]` picks [by the changed files](#automatic-choice). Names of [built-in agents](#built-in-agents) or your Claude Code agents from `~/.claude/agents`, the repository's `.claude/agents`, or a plugin (`plugin:agent`, only alone). The old `"agent": "name"` is still read |
 | `claude.model` | Default Claude model: `opus`, `sonnet`, `haiku`, `fable` or a full model name. `""` keeps the agent's model; the TUI form then preselects the model of your last review |
 | `codex.agents` | Same as `claude.agents`; Codex has no agents of its own, so it follows their instructions. Plugin agents don't work here |
 | `codex.model` | Default Codex model; the settings offer the models your Codex lists. `""` keeps the model from your Codex config |
@@ -151,6 +151,30 @@ Besides the built-in reviewer, deez-review ships popular open-source review agen
 | `voltagent-code-reviewer` | General review checklist | [VoltAgent/awesome-claude-code-subagents](https://github.com/VoltAgent/awesome-claude-code-subagents) |
 
 They run with read-only tools whatever their original frontmatter says. Pick one or several in the settings.
+
+Language reviewers, all from [affaan-m/ECC](https://github.com/affaan-m/ECC), cover the 15 most used languages (TIOBE, December 2026, minus languages nobody reviews this way such as Visual Basic or Scratch, plus TypeScript, Kotlin and Ruby):
+
+| Agent | Languages (files) |
+|---|---|
+| `ecc-go-reviewer` | Go (`.go`) |
+| `ecc-python-reviewer` | Python (`.py`, `.pyi`) |
+| `ecc-typescript-reviewer` | TypeScript and JavaScript (`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`…) |
+| `ecc-java-reviewer` | Java (`.java`) |
+| `ecc-kotlin-reviewer` | Kotlin (`.kt`, `.kts`) |
+| `ecc-csharp-reviewer` | C# (`.cs`) |
+| `ecc-cpp-reviewer` | C++ and C (`.cpp`, `.cc`, `.h`, `.c`…; there is no openly licensed C-only reviewer) |
+| `ecc-rust-reviewer` | Rust (`.rs`) |
+| `ecc-php-reviewer` | PHP (`.php`) |
+| `ecc-ruby-reviewer` | Ruby (`.rb`, `.rake`) |
+| `ecc-swift-reviewer` | Swift (`.swift`) |
+| `ecc-flutter-reviewer` | Dart / Flutter (`.dart`) |
+| `ecc-database-reviewer` | SQL (`.sql`, PostgreSQL-oriented) |
+
+Some of these prompts ask to run builds, tests, linters or database queries. The reviewer can't: it may only read files and run `git diff`, `git log`, `git show` and `git grep`, and is told to skip such steps.
+
+### Automatic choice
+
+Check **auto** in the settings (`"agents": ["auto"]`) to let deez-review pick reviewers for each review from the files it changes: every language with at least 10% of the changed lines gets its reviewer (at most three, most changed first; vendored and generated files don't count). Several are combined with your "Several agents" setting. If no language matches (only docs or configs), the built-in reviewer runs. The review header shows what was picked, e.g. `auto: ecc-go-reviewer + ecc-database-reviewer`.
 
 ### Several agents
 

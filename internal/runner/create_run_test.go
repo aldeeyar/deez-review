@@ -460,3 +460,75 @@ func TestPRReviewUsesFetchedHeadAndFetchesBase(t *testing.T) {
 		t.Fatalf("PR text must be marked as the author's:\n%s", fake.lastPrompt)
 	}
 }
+
+func TestAutoPicksAgentsFromChangedFiles(t *testing.T) {
+	repo := testutil.NewRepo(t)
+	repo.Git("checkout", "-q", "-b", "feat")
+	repo.Commit("a.go", "package a\n\nfunc A() {}\n")
+	repo.Commit("q.sql", "select 1;\nselect 2;\n")
+	repo.Git("push", "-q", "origin", "feat")
+
+	t.Run("merge", func(t *testing.T) {
+		fake := &fakeClaude{}
+		r := &Runner{Store: store.New(t.TempDir()), Engines: only(fake), Agents: []string{agent.Auto}}
+		m, err := r.Create(NewReview{Repo: repo.Dir, Branch: "feat"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !m.Auto || len(m.Agents) != 0 || m.SessionID == "" {
+			t.Fatalf("before the run: %+v", m)
+		}
+		got, err := r.Run(context.Background(), m.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got.Agents, []string{"ecc-go-reviewer", "ecc-database-reviewer"}) || got.Strategy != agent.StrategyMerge || got.SessionID == "" {
+			t.Fatalf("after the run: %+v", got)
+		}
+		if len(fake.agents) != 1 || fake.agents[0] != agent.BuiltinName {
+			t.Fatalf("merged agents must run as one inline reviewer: %q", fake.agents)
+		}
+	})
+	t.Run("parallel", func(t *testing.T) {
+		fake := &agentFake{}
+		r := &Runner{Store: store.New(t.TempDir()), Engines: only(fake), Agents: []string{agent.Auto}, Strategy: agent.StrategyParallel}
+		m, _ := r.Create(NewReview{Repo: repo.Dir, Branch: "feat"})
+		got, err := r.Run(context.Background(), m.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.SessionID != "" || len(got.Agents) != 2 {
+			t.Fatalf("parallel auto: %+v", got)
+		}
+		report, _ := r.Store.Report(m.ID)
+		if !strings.Contains(report, "## ecc-go-reviewer") || !strings.Contains(report, "## ecc-database-reviewer") {
+			t.Fatalf("report:\n%s", report)
+		}
+	})
+}
+
+// Auto with the parallel strategy that picks one agent or none runs one
+// Claude session, which needs an ID.
+func TestAutoParallelWithOnePickKeepsSession(t *testing.T) {
+	for name, file := range map[string]string{"one language": "x.go", "docs only": "NOTES.md"} {
+		t.Run(name, func(t *testing.T) {
+			repo := testutil.NewRepo(t)
+			repo.Git("checkout", "-q", "-b", "feat")
+			repo.Commit(file, "package x\n")
+			repo.Git("push", "-q", "origin", "feat")
+			fake := &fakeClaude{}
+			r := &Runner{Store: store.New(t.TempDir()), Engines: only(fake), Agents: []string{agent.Auto}, Strategy: agent.StrategyParallel}
+			m, err := r.Create(NewReview{Repo: repo.Dir, Branch: "feat"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := r.Run(context.Background(), m.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.SessionID == "" || got.Strategy != "" || len(fake.startCalls) != 1 || fake.startCalls[0] != got.SessionID {
+				t.Fatalf("meta %+v, starts %q", got, fake.startCalls)
+			}
+		})
+	}
+}

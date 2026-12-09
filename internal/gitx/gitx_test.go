@@ -160,3 +160,23 @@ func TestFetchUpdatesOrigin(t *testing.T) {
 		t.Fatalf("after fetch: %q, %v", got, err)
 	}
 }
+
+func TestChangesUnusualPaths(t *testing.T) {
+	r := testutil.NewRepo(t)
+	r.Git("checkout", "-q", "-b", "feat")
+	r.Commit("файл.go", "package a\nvar x = 1\n")
+	r.Commit("a b.py", "x = 1\n")
+	changes, err := gitx.Changes(r.Dir, "main", "feat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int{"файл.go": 2, "a b.py": 1}
+	if len(changes) != len(want) {
+		t.Fatalf("changes %+v", changes)
+	}
+	for _, c := range changes {
+		if want[c.Path] != c.Lines {
+			t.Errorf("change %+v", c)
+		}
+	}
+}
