@@ -24,6 +24,7 @@ type Strings struct {
 	ListTitle         string
 	ListEmpty         string
 	ListHelp          string
+	ListAll           string
 	ListDeleted       string
 	ListDeleteErrF    string
 	ListStopErrF      string
@@ -140,7 +141,8 @@ var en = Strings{
 
 	ListTitle:         "Reviews",
 	ListEmpty:         "No reviews yet. Press n to start one.",
-	ListHelp:          "n new · enter open · d delete · s settings · r refresh · q quit",
+	ListHelp:          "←↓↑→/hjkl move · tab repositories · [ ] repository · enter open · n new · d delete · s settings · r refresh · q quit",
+	ListAll:           "All",
 	ListDeleted:       "deleted",
 	ListDeleteErrF:    "could not delete: %s",
 	ListStopErrF:      "could not stop the review: %s",
@@ -251,7 +253,8 @@ var ru = Strings{
 
 	ListTitle:         "Ревью",
 	ListEmpty:         "Пока нет ни одного ревью. Нажмите n, чтобы запустить.",
-	ListHelp:          "n новое · enter открыть · d удалить · s настройки · r обновить · q выход",
+	ListHelp:          "←↓↑→/hjkl выбор · tab репозитории · [ ] репозиторий · enter открыть · n новое · d удалить · s настройки · r обновить · q выход",
+	ListAll:           "Все",
 	ListDeleted:       "удалено",
 	ListDeleteErrF:    "не удалось удалить: %s",
 	ListStopErrF:      "не удалось остановить ревью: %s",
@@ -362,7 +365,8 @@ var nl = Strings{
 
 	ListTitle:         "Reviews",
 	ListEmpty:         "Nog geen reviews. Druk op n om er een te starten.",
-	ListHelp:          "n nieuw · enter openen · d verwijderen · s instellingen · r vernieuwen · q afsluiten",
+	ListHelp:          "←↓↑→/hjkl kiezen · tab repositories · [ ] repository · enter openen · n nieuw · d verwijderen · s instellingen · r vernieuwen · q afsluiten",
+	ListAll:           "Alle",
 	ListDeleted:       "verwijderd",
 	ListDeleteErrF:    "kon niet verwijderen: %s",
 	ListStopErrF:      "kon de review niet stoppen: %s",

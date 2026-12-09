@@ -98,7 +98,7 @@ If the [GitHub CLI](https://cli.github.com) (`gh`) is installed and logged in, t
 
 | Screen | Keys |
 |---|---|
-| List | `n` new review · `enter` open · `d` delete (stops a running review) · `s` settings · `r` refresh · `q` quit |
+| List | Reviews are cards, repositories are listed on the left (the one you started in is selected). `←↓↑→` or `h j k l` move between cards; `←`/`h` from the first column goes to the repositories, where `↑↓`/`j k` filter the cards and `→`/`l`/`enter` go back; `tab` switches between them; `[` `]` change the repository (also when the terminal is too narrow for the list) · `enter` open · `n` new review (in the selected repository) · `d` delete (stops a running review) · `s` settings · `r` refresh · `q` quit |
 | Settings | `tab`/`↑↓` move between fields · `←→` choose engine, language, strategy or model · on "Agents": `←→` cursor, `space` check, `enter` on "custom…" types a name · `enter`/`ctrl+s` save · `esc` back |
 | New review | `tab`/`↑↓` move between fields · `←→` choose the model · `enter` on base or model starts · `ctrl+s` start · `esc` back |
 | Review | `enter` ask · `alt+enter` new line · `tab` switch between input and text · `pgup`/`pgdn` scroll · `esc` back |

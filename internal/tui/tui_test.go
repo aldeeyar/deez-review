@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/charmbracelet/bubbles/spinner"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/aldeeyar/deez-review/internal/config"
@@ -539,5 +541,178 @@ func TestSettingsAutoIsExclusive(t *testing.T) {
 	send(m, tea.KeyMsg{Type: tea.KeyLeft}, key(" "), key("ctrl+s"))
 	if !slices.Equal(saved.Claude.Agents, []string{"auto"}) {
 		t.Fatalf("saved %q", saved.Claude.Agents)
+	}
+}
+
+// metas builds reviews newest first: repo/branch pairs.
+func metas(pairs ...string) []*store.Meta {
+	var out []*store.Meta
+	for i := 0; i+1 < len(pairs); i += 2 {
+		out = append(out, &store.Meta{ID: fmt.Sprint(i / 2), Repo: pairs[i], Branch: pairs[i+1], Base: "main", Status: store.StatusDone})
+	}
+	return out
+}
+
+func TestGroupRepos(t *testing.T) {
+	got := groupRepos(metas("/r/b", "x", "/r/a", "y", "/r/b", "z"))
+	want := []repoGroup{{"/r/b", 2}, {"/r/a", 1}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("groups %+v", got)
+	}
+}
+
+func TestCardGridMoves(t *testing.T) {
+	l := &listState{items: metas("/r", "0", "/r", "1", "/r", "2", "/r", "3", "/r", "4")} // 3 columns: 0 1 2 / 3 4
+	steps := []struct {
+		dir      string
+		want     int
+		wantLeft bool
+	}{
+		{"right", 1, false}, {"right", 2, false}, {"right", 2, false}, // end of row
+		{"down", 4, false},                    // no card under 2: the last one
+		{"left", 3, false}, {"left", 3, true}, // first column: leave the grid
+		{"up", 0, false}, {"up", 0, false},
+		{"down", 3, false}, {"down", 3, false},
+		{"last", 4, false}, {"first", 0, false},
+	}
+	for i, s := range steps {
+		left := l.moveCard(s.dir, 3)
+		if l.cursor != s.want || left != s.wantLeft {
+			t.Fatalf("step %d %s: cursor %d left %v, want %d %v", i, s.dir, l.cursor, left, s.want, s.wantLeft)
+		}
+	}
+}
+
+func TestListSidebarFiltersCards(t *testing.T) {
+	m, _ := newTestModel(t)
+	m.s = i18n.For("en")
+	m.curRepo = "/r/a"
+	items := metas("/r/b", "b-new", "/r/a", "a-1", "/r/b", "b-old", "/r/a", "a-2")
+	send(m, tea.WindowSizeMsg{Width: 120, Height: 40}, listMsg{reviews: items})
+
+	// Starts on the repository it was launched in.
+	if m.list.repo != "/r/a" || len(m.list.visible()) != 2 || m.list.selected().Branch != "a-1" {
+		t.Fatalf("start: repo %q selected %+v", m.list.repo, m.list.selected())
+	}
+	view := ansi.Strip(m.View())
+	for _, want := range []string{"╭", "╰", "All", "a-1", "a-2"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("view lacks %q:\n%s", want, view)
+		}
+	}
+	if strings.Contains(view, "b-new") {
+		t.Fatal("another repository's review shown")
+	}
+
+	// h from the first column goes to the sidebar: All, b (newest), a.
+	send(m, key("h"))
+	if !m.list.side {
+		t.Fatal("h must focus the sidebar")
+	}
+	send(m, key("k"), key("k"))
+	if m.list.repo != "" || len(m.list.visible()) != 4 {
+		t.Fatalf("All: repo %q", m.list.repo)
+	}
+	send(m, key("k"), key("j"), key("j")) // wraps to a, then All, then b
+	if m.list.repo != "/r/b" {
+		t.Fatalf("repo %q", m.list.repo)
+	}
+	send(m, key("l"), key("l"))
+	if m.list.side || m.list.selected().Branch != "b-old" {
+		t.Fatalf("cards: side %v selected %+v", m.list.side, m.list.selected())
+	}
+
+	// Refresh keeps the selection; a new review elsewhere doesn't move it.
+	more := append(metas("/r/c", "c-1"), items...)
+	more[0].ID = "new"
+	send(m, listMsg{reviews: more})
+	if m.list.repo != "/r/b" || m.list.selected().Branch != "b-old" {
+		t.Fatalf("after refresh: repo %q selected %+v", m.list.repo, m.list.selected())
+	}
+
+	// The form starts in the selected repository.
+	send(m, key("n"))
+	if got := m.form.input().Repo; got != "/r/b" {
+		t.Fatalf("form repo %q", got)
+	}
+}
+
+func TestListNarrowHidesSidebar(t *testing.T) {
+	m, _ := newTestModel(t)
+	m.s = i18n.For("en")
+	send(m, tea.WindowSizeMsg{Width: 50, Height: 30}, listMsg{reviews: metas("/r/a", "a-1", "/r/b", "b-1")})
+	view := ansi.Strip(m.View())
+	if strings.Contains(view, "All ") && strings.Contains(view, " 2 ") || !strings.Contains(view, "Reviews  All") {
+		t.Fatalf("narrow view:\n%s", view)
+	}
+	if gridCols(50) != 1 || gridCols(120) != 3 {
+		t.Fatalf("cols %d %d", gridCols(50), gridCols(120))
+	}
+	send(m, key("h"))
+	if m.list.side {
+		t.Fatal("no sidebar to focus")
+	}
+	send(m, key("]"))
+	if m.list.repo != "/r/a" || !strings.Contains(ansi.Strip(m.View()), "Reviews  a") {
+		t.Fatalf("] must pick the next repository: %q", m.list.repo)
+	}
+}
+
+func TestListDeleteConfirmsTheShownReview(t *testing.T) {
+	m, st := newTestModel(t)
+	m.s = i18n.For("en")
+	a := addReview(t, st, store.StatusDone, "a")
+	b := addReview(t, st, store.StatusDone, "b")
+	reviews, _ := st.List()
+	send(m, tea.WindowSizeMsg{Width: 120, Height: 40}, listMsg{reviews: reviews})
+	target := m.list.selected().ID
+	other := a.ID
+	if target == a.ID {
+		other = b.ID
+	}
+	send(m, key("d"))
+	// A refresh in which the shown review is gone moves the cursor.
+	var rest []*store.Meta
+	for _, r := range reviews {
+		if r.ID != target {
+			rest = append(rest, r)
+		}
+	}
+	send(m, listMsg{reviews: rest}, key("y"))
+	if _, err := st.Load(other); err != nil {
+		t.Fatalf("deleted the wrong review: %v", err)
+	}
+	if _, err := st.Load(target); err == nil {
+		t.Fatal("the confirmed review was not deleted")
+	}
+
+	send(m, key("d"), key("n"))
+	if _, err := st.Load(other); err != nil {
+		t.Fatal("n must keep the review")
+	}
+}
+
+func TestListSidebarScrollsAndWideTitles(t *testing.T) {
+	m, _ := newTestModel(t)
+	m.s = i18n.For("en")
+	var pairs []string
+	for i := range 12 {
+		pairs = append(pairs, fmt.Sprintf("/r/repo%02d", i), "fix-🐛-crash-in-the-parser-module-again")
+	}
+	send(m, tea.WindowSizeMsg{Width: 100, Height: 15}, listMsg{reviews: metas(pairs...)})
+	for range 11 {
+		send(m, key("]"))
+	}
+	view := ansi.Strip(m.View())
+	if !strings.Contains(view, "repo10") || !strings.Contains(view, "╰") {
+		t.Fatalf("selected repository or border not visible:\n%s", view)
+	}
+	if got := lipgloss.Height(m.View()); got != 15 {
+		t.Fatalf("view is %d lines, want 15:\n%s", got, view)
+	}
+	for _, line := range strings.Split(m.View(), "\n") {
+		if w := lipgloss.Width(line); w > 100 {
+			t.Fatalf("line %d cells wide: %q", w, ansi.Strip(line))
+		}
 	}
 }

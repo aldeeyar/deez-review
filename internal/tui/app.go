@@ -130,6 +130,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		if !showSide(m.width) {
+			m.list.side = false // no sidebar to focus
+		}
 		// Only the open screen's widgets exist; zero-value ones panic on resize.
 		switch m.screen {
 		case screenForm:
@@ -167,7 +170,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(cmd, tick())
 
 	case listMsg:
-		m.list.set(msg.reviews, msg.err, m.s.ListReadErrF)
+		m.list.set(msg.reviews, msg.err, m.s.ListReadErrF, m.curRepo)
 		return m, nil
 
 	case answerMsg:
@@ -259,7 +262,11 @@ func (m *Model) openForm() tea.Cmd {
 			model = last.Model
 		}
 	}
-	m.form = newForm(m.s, m.curRepo, eng, model)
+	repo := m.curRepo
+	if m.list.repo != "" {
+		repo = m.list.repo // the repository picked in the sidebar
+	}
+	m.form = newForm(m.s, repo, eng, model)
 	m.form.resize(m.width)
 	return m.form.focusCmd()
 }

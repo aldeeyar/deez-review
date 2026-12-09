@@ -6,27 +6,77 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/aldeeyar/deez-review/internal/engine"
 	"github.com/aldeeyar/deez-review/internal/store"
 )
 
+// The list screen: repositories on the left, reviews as cards on the
+// right. The state and its moves below know nothing about rendering, so
+// they read like the model a GUI would show.
+
+const (
+	cardWidth    = 26 // with the border; cells are about twice as tall as wide, so 26×10 looks square
+	cardHeight   = 10
+	cardGap      = 1
+	sideWidth    = 22
+	sideMinWidth = 60 // narrower terminals hide the sidebar
+)
+
+// repoGroup is a repository in the sidebar.
+type repoGroup struct {
+	Path  string
+	Count int
+}
+
 type listState struct {
-	items   []*store.Meta
-	cursor  int
-	confirm bool // waiting for y/n on delete
+	items   []*store.Meta // every review, newest first
+	repos   []repoGroup   // most recently reviewed first
+	repo    string        // filter: "" = all repositories
+	cursor  int           // index into visible()
+	top     int           // first grid row on screen
+	side    bool          // focus on the sidebar
+	started bool          // the starting filter was applied
+	confirm string        // ID of the review waiting for y/n on delete
+	sideTop int           // first sidebar row on screen
 	msg     string
 }
 
-func (l *listState) set(items []*store.Meta, err error, readErrF string) {
-	// Keep the cursor on the same review across refreshes.
+// groupRepos lists the repositories of items, newest review first.
+func groupRepos(items []*store.Meta) []repoGroup {
+	var groups []repoGroup
+	index := map[string]int{}
+	for _, it := range items {
+		i, ok := index[it.Repo]
+		if !ok {
+			i = len(groups)
+			index[it.Repo] = i
+			groups = append(groups, repoGroup{Path: it.Repo})
+		}
+		groups[i].Count++
+	}
+	return groups
+}
+
+// set replaces the reviews, keeping the selected review and filter. The
+// first time, the filter starts on curRepo if it has reviews.
+func (l *listState) set(items []*store.Meta, err error, readErrF, curRepo string) {
 	var selected string
-	if l.cursor < len(l.items) {
-		selected = l.items[l.cursor].ID
+	if sel := l.selected(); sel != nil {
+		selected = sel.ID
 	}
 	l.items = items
+	l.repos = groupRepos(items)
+	if !l.started {
+		l.started = true
+		l.repo = curRepo
+	}
+	if l.repoIndex() < 0 {
+		l.repo = ""
+	}
 	l.cursor = 0
-	for i, it := range items {
+	for i, it := range l.visible() {
 		if it.ID == selected {
 			l.cursor = i
 			break
@@ -37,11 +87,119 @@ func (l *listState) set(items []*store.Meta, err error, readErrF string) {
 	}
 }
 
+// visible are the reviews of the selected repository.
+func (l *listState) visible() []*store.Meta {
+	if l.repo == "" {
+		return l.items
+	}
+	var out []*store.Meta
+	for _, it := range l.items {
+		if it.Repo == l.repo {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
 func (l *listState) selected() *store.Meta {
-	if l.cursor < 0 || l.cursor >= len(l.items) {
+	v := l.visible()
+	if l.cursor < 0 || l.cursor >= len(v) {
 		return nil
 	}
-	return l.items[l.cursor]
+	return v[l.cursor]
+}
+
+// repoIndex is the sidebar row of the filter: 0 is "All", -1 a repository
+// that has no reviews.
+func (l *listState) repoIndex() int {
+	if l.repo == "" {
+		return 0
+	}
+	for i, g := range l.repos {
+		if g.Path == l.repo {
+			return i + 1
+		}
+	}
+	return -1
+}
+
+// selectRepo moves the filter by delta rows of the sidebar, wrapping.
+func (l *listState) selectRepo(delta int) {
+	n := len(l.repos) + 1
+	i := (max(l.repoIndex(), 0) + delta + n) % n
+	l.repo = ""
+	if i > 0 {
+		l.repo = l.repos[i-1].Path
+	}
+	l.cursor, l.top = 0, 0
+}
+
+// showSide reports whether the sidebar fits.
+func showSide(width int) bool { return width >= sideMinWidth }
+
+// gridCols is how many cards fit in a row.
+func gridCols(width int) int {
+	if showSide(width) {
+		width -= sideWidth + cardGap
+	}
+	return max((width+cardGap)/(cardWidth+cardGap), 1)
+}
+
+// gridRows is how many card rows fit in a body of height lines.
+func gridRows(height int) int { return max(height/cardHeight, 1) }
+
+// moveCard moves the card cursor in a grid of cols columns. Left from the
+// first column reports leaving the grid (to the sidebar).
+func (l *listState) moveCard(dir string, cols int) (left bool) {
+	n := len(l.visible())
+	if n == 0 {
+		return dir == "left"
+	}
+	switch dir {
+	case "left":
+		if l.cursor%cols == 0 {
+			return true
+		}
+		l.cursor--
+	case "right":
+		if l.cursor%cols < cols-1 && l.cursor+1 < n {
+			l.cursor++
+		}
+	case "up":
+		if l.cursor-cols >= 0 {
+			l.cursor -= cols
+		}
+	case "down":
+		switch {
+		case l.cursor+cols < n:
+			l.cursor += cols
+		case l.cursor/cols < (n-1)/cols: // a shorter last row
+			l.cursor = n - 1
+		}
+	case "first":
+		l.cursor = 0
+	case "last":
+		l.cursor = n - 1
+	}
+	return false
+}
+
+// scroll keeps the cursor's row on screen.
+func (l *listState) scroll(cols, rows int) {
+	row := l.cursor / cols
+	switch {
+	case row < l.top:
+		l.top = row
+	case row >= l.top+rows:
+		l.top = row - rows + 1
+	}
+	l.top = min(l.top, max((len(l.visible())-1)/cols-rows+1, 0))
+}
+
+var moves = map[string]string{
+	"left": "left", "h": "left", "right": "right", "l": "right",
+	"up": "up", "k": "up", "down": "down", "j": "down",
+	"home": "first", "g": "first", "end": "last", "G": "last",
 }
 
 func (m *Model) updateList(msg tea.Msg) tea.Cmd {
@@ -51,21 +209,19 @@ func (m *Model) updateList(msg tea.Msg) tea.Cmd {
 	}
 	l := &m.list
 
-	if l.confirm {
-		l.confirm = false
+	if l.confirm != "" {
+		// The confirmed review, by ID: a refresh may have moved the cursor.
+		id := l.confirm
+		l.confirm = ""
 		if !m.s.IsYes(key.String()) {
 			l.msg = ""
 			return nil
 		}
-		sel := l.selected()
-		if sel == nil {
-			return nil
-		}
-		if err := m.run.Cancel(sel.ID); err != nil {
+		if err := m.run.Cancel(id); err != nil {
 			l.msg = fmt.Sprintf(m.s.ListStopErrF, err)
 			return nil
 		}
-		if err := m.run.Store.Delete(sel.ID); err != nil {
+		if err := m.run.Store.Delete(id); err != nil {
 			l.msg = fmt.Sprintf(m.s.ListDeleteErrF, err)
 		} else {
 			l.msg = m.s.ListDeleted
@@ -74,34 +230,59 @@ func (m *Model) updateList(msg tea.Msg) tea.Cmd {
 	}
 
 	l.msg = ""
-	switch key.String() {
+	k := key.String()
+	if l.side && !showSide(m.width) {
+		l.side = false // the terminal got narrow
+	}
+	switch k {
 	case "q", "esc":
 		return m.quit()
-	case "up", "k":
-		if l.cursor > 0 {
-			l.cursor--
-		}
-	case "down", "j":
-		if l.cursor < len(l.items)-1 {
-			l.cursor++
-		}
-	case "home", "g":
-		l.cursor = 0
-	case "end", "G":
-		l.cursor = max(len(l.items)-1, 0)
 	case "n":
 		return m.openForm()
 	case "s":
 		return m.openSettings()
 	case "r":
 		return m.loadList()
+	case "tab", "shift+tab":
+		l.side = !l.side && showSide(m.width)
+		return nil
+	case "[":
+		l.selectRepo(-1)
+		return nil
+	case "]":
+		l.selectRepo(1)
+		return nil
+	}
+
+	if l.side {
+		switch moves[k] {
+		case "up":
+			l.selectRepo(-1)
+		case "down":
+			l.selectRepo(1)
+		case "right":
+			l.side = false
+		}
+		if k == "enter" {
+			l.side = false
+		}
+		return nil
+	}
+
+	if dir, ok := moves[k]; ok {
+		if l.moveCard(dir, gridCols(m.width)) && showSide(m.width) {
+			l.side = true
+		}
+		return nil
+	}
+	switch k {
 	case "enter":
 		if sel := l.selected(); sel != nil {
 			m.openDetail(sel.ID)
 		}
 	case "d":
 		if sel := l.selected(); sel != nil {
-			l.confirm = true
+			l.confirm = sel.ID
 			l.msg = fmt.Sprintf(m.s.ConfirmDeleteF, sel.Branch, sel.Base)
 			if sel.Status == store.StatusRunning {
 				l.msg = fmt.Sprintf(m.s.ConfirmStopDelF, sel.Branch, sel.Base)
@@ -113,70 +294,139 @@ func (m *Model) updateList(msg tea.Msg) tea.Cmd {
 
 func (m *Model) viewList() string {
 	l := &m.list
-	var b strings.Builder
-	b.WriteString(styleTitle.Render(m.s.ListTitle) + "\n\n")
+	title := styleTitle.Render(m.s.ListTitle)
+	if !showSide(m.width) {
+		title += styleDim.Render("  " + m.repoLabel(l.repo))
+	}
+	title = truncate(title, m.width)
 
+	// The help wraps on narrow terminals; the body gets what is left
+	// under the title (2 lines) and above the message line and the help.
+	help := styleHelp.Width(max(m.width, 1)).Render(m.s.ListHelp)
+	bodyHeight := max(m.height-3-lipgloss.Height(help), cardHeight)
+	cols, rows := gridCols(m.width), gridRows(bodyHeight)
+	var body string
 	if len(l.items) == 0 {
-		b.WriteString(styleDim.Render(m.s.ListEmpty) + "\n")
-	}
-
-	// Rows available for items: total minus title (2) and footer (2).
-	rows := max(m.height-4, 1)
-	start := 0
-	if l.cursor >= rows {
-		start = l.cursor - rows + 1
-	}
-	end := min(start+rows, len(l.items))
-
-	for i := start; i < end; i++ {
-		it := l.items[i]
-		line := fmt.Sprintf("%s → %s", it.Branch, it.Base)
-		eng := engine.Or(it.Engine)
-		meta := fmt.Sprintf("%-14s %-6s %-12s %s", repoName(it.Repo), eng, firstLine(m.modelLabel(eng, it.Model), 12), m.ago(it.CreatedAt))
-		if it.Description != "" {
-			meta += "  " + firstLine(it.Description, 40)
+		body = styleDim.Render(m.s.ListEmpty)
+	} else {
+		l.scroll(cols, rows)
+		body = m.viewGrid(cols, rows)
+		if showSide(m.width) {
+			body = lipgloss.JoinHorizontal(lipgloss.Top, m.viewSide(min(bodyHeight, rows*cardHeight)), strings.Repeat(" ", cardGap), body)
 		}
+	}
+	body = lipgloss.NewStyle().Height(bodyHeight).MaxHeight(bodyHeight).MaxWidth(max(m.width, 1)).Render(body)
 
-		prefix := "  "
-		lineStyle := lipgloss.NewStyle()
-		if i == l.cursor {
-			prefix = styleSelected.Render("▸ ")
-			lineStyle = styleSelected
-		} else if m.curRepo != "" && it.Repo != m.curRepo {
-			lineStyle = styleDim
-		}
-		row := prefix + m.statusIcon(it.Status) + " " + lineStyle.Render(fmt.Sprintf("%-40s", line)) + "  " + styleDim.Render(meta)
-		b.WriteString(truncate(row, m.width) + "\n")
-	}
-
-	// Push the footer to the bottom.
-	used := 2 + max(end-start, boolToInt(len(l.items) == 0))
-	for range max(m.height-used-2, 0) {
-		b.WriteString("\n")
-	}
-	if l.msg != "" {
-		b.WriteString(l.msg)
-	}
-	b.WriteString("\n" + styleHelp.Render(m.s.ListHelp))
-	return b.String()
+	footer := l.msg
+	return title + "\n\n" + body + "\n" + truncate(footer, m.width) + "\n" + help
 }
 
+// repoLabel names a filter.
+func (m *Model) repoLabel(repo string) string {
+	if repo == "" {
+		return m.s.ListAll
+	}
+	return repoName(repo)
+}
+
+func (m *Model) viewSide(height int) string {
+	l := &m.list
+	inner := sideWidth - 4 // border and padding
+	row := func(i int, name string, count int) string {
+		n := fmt.Sprint(count)
+		name = firstLine(name, max(inner-len(n)-3, 1))
+		text := name + strings.Repeat(" ", max(inner-2-lipgloss.Width(name)-len(n), 1)) + n
+		switch {
+		case i == l.repoIndex() && l.side:
+			return styleSelected.Render("▸ " + text)
+		case i == l.repoIndex():
+			return styleTitle.Render("▸ " + text)
+		}
+		return "  " + styleDim.Render(text)
+	}
+	lines := []string{row(0, m.s.ListAll, len(l.items))}
+	for i, g := range l.repos {
+		lines = append(lines, row(i+1, repoName(g.Path), g.Count))
+	}
+	// Scroll to keep the selected repository visible.
+	fit := max(height-2, 1)
+	sel := max(l.repoIndex(), 0)
+	switch {
+	case sel < l.sideTop:
+		l.sideTop = sel
+	case sel >= l.sideTop+fit:
+		l.sideTop = sel - fit + 1
+	}
+	l.sideTop = max(min(l.sideTop, len(lines)-fit), 0)
+	lines = lines[l.sideTop:min(l.sideTop+fit, len(lines))]
+	style := styleBox
+	if l.side {
+		style = styleBoxFocus
+	}
+	return style.Width(sideWidth-2).Height(fit).Padding(0, 1).Render(strings.Join(lines, "\n"))
+}
+
+func (m *Model) viewGrid(cols, rows int) string {
+	l := &m.list
+	items := l.visible()
+	var gridRowsOut []string
+	for r := l.top; r < l.top+rows; r++ {
+		var cards []string
+		for c := range cols {
+			i := r*cols + c
+			if i >= len(items) {
+				break
+			}
+			if c > 0 {
+				cards = append(cards, strings.Repeat(" ", cardGap))
+			}
+			cards = append(cards, m.viewCard(items[i], i == l.cursor))
+		}
+		if len(cards) == 0 {
+			break
+		}
+		gridRowsOut = append(gridRowsOut, lipgloss.JoinHorizontal(lipgloss.Top, cards...))
+	}
+	return lipgloss.JoinVertical(lipgloss.Left, gridRowsOut...)
+}
+
+// viewCard renders one review as a small rounded card.
+func (m *Model) viewCard(it *store.Meta, selected bool) string {
+	w := cardWidth - 4 // border and padding
+	eng := engine.Or(it.Engine)
+	title := firstLine(prLabel(it), w-2)
+	titleStyle := lipgloss.NewStyle().Bold(true)
+	if selected && !m.list.side {
+		titleStyle = styleSelected
+	}
+	second := it.Description
+	if m.list.repo == "" {
+		second = repoName(it.Repo)
+	}
+	lines := []string{
+		m.statusIcon(it.Status) + " " + titleStyle.Render(title),
+		styleDim.Render(firstLine("→ "+it.Base, w)),
+		"",
+		firstLine(second, w),
+		styleDim.Render(firstLine(eng+" · "+m.modelLabel(eng, it.Model), w)),
+		styleDim.Render(firstLine(m.agentsLabel(it), w)),
+		styleDim.Render(firstLine(m.ago(it.CreatedAt), w)),
+		m.statusText(it.Status),
+	}
+	style := styleBox
+	if selected {
+		style = styleBoxFocus
+	}
+	return style.Width(cardWidth-2).Height(cardHeight-2).Padding(0, 1).Render(strings.Join(lines, "\n"))
+}
+
+// firstLine is s's first line cut to n terminal cells (wide characters
+// such as emoji and CJK take two).
 func firstLine(s string, n int) string {
 	s, _, _ = strings.Cut(s, "\n")
-	r := []rune(s)
-	if len(r) > n {
-		return string(r[:n-1]) + "…"
-	}
-	return s
+	return ansi.Truncate(s, max(n, 0), "…")
 }
 
 func truncate(s string, width int) string {
 	return lipgloss.NewStyle().MaxWidth(width).Render(s)
-}
-
-func boolToInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }
