@@ -1308,3 +1308,60 @@ func TestZonesFollowATallView(t *testing.T) {
 		t.Fatalf("engine %s", m.form.opts.engineName())
 	}
 }
+
+func TestListDeleteModal(t *testing.T) {
+	m, st := newTestModel(t)
+	m.s = i18n.For("en")
+	r := addReview(t, st, store.StatusRunning, "")
+	reviews, _ := st.List()
+	send(m, tea.WindowSizeMsg{Width: 120, Height: 40}, listMsg{reviews: reviews}, key("d"))
+	view := ansi.Strip(m.View())
+	for _, want := range []string{"still running. Stop and delete it?", "CORE-1", "→ main", "сделать ручку", "y delete", "╭"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("modal lacks %q:\n%s", want, view)
+		}
+	}
+	if lipgloss.Height(m.View()) > 40 {
+		t.Fatal("too tall")
+	}
+	clickOn(t, m, "All") // beside the modal: cancels
+	if m.list.confirm != nil {
+		t.Fatal("a click beside the modal must cancel")
+	}
+	send(m, key("d"))
+	clickOn(t, m, "n/esc cancel")
+	if m.list.confirm != nil {
+		t.Fatal("cancel hint")
+	}
+	send(m, key("d"))
+	clickOn(t, m, "y delete")
+	if _, err := st.Load(r.ID); err == nil {
+		t.Fatalf("not deleted: %q", m.list.msg)
+	}
+}
+
+func TestListDeleteModalWideSpinnerAndShortScreen(t *testing.T) {
+	for _, h := range []int{40, 12} {
+		m, st := newTestModel(t)
+		m.s = i18n.For("en")
+		m.spin.Spinner = spinner.Dot // two cells wide
+		r := addReview(t, st, store.StatusRunning, "")
+		r.PR, r.PRTitle = "https://github.com/o/r/pull/7", strings.Repeat("A long pull request title ", 4)
+		if err := st.Save(r); err != nil {
+			t.Fatal(err)
+		}
+		reviews, _ := st.List()
+		send(m, tea.WindowSizeMsg{Width: 80, Height: h}, listMsg{reviews: reviews}, key("d"))
+		screen := strings.Split(ansi.Strip(m.View()), "\n")
+		if len(screen) > h {
+			screen = screen[len(screen)-h:]
+		}
+		if !strings.Contains(strings.Join(screen, "\n"), "Stop and delete") {
+			t.Fatalf("height %d: the question is off screen:\n%s", h, strings.Join(screen, "\n"))
+		}
+		clickOn(t, m, "y delete")
+		if _, err := st.Load(r.ID); err == nil {
+			t.Fatalf("height %d: not deleted", h)
+		}
+	}
+}

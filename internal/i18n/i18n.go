@@ -21,26 +21,28 @@ type Strings struct {
 	YesKeys []string
 
 	// List screen.
-	ListTitle         string
-	ListEmpty         string
-	ListHelp          string
-	ListAll           string
-	ListDeleted       string
-	ListDeleteErrF    string
-	ListStopErrF      string
-	ListReadErrF      string
-	ConfirmDeleteF    string
-	ConfirmStopDelF   string
-	StatusRunning     string
-	StatusDone        string
-	StatusFailed      string
-	AgoJustNow        string
-	AgoMinutesF       string
-	AgoHoursF         string
-	AgoDaysF          string
-	QuitPending       string
-	QuitConfirm       string
-	AnswerInterrupted string
+	ListTitle          string
+	ListEmpty          string
+	ListHelp           string
+	ListAll            string
+	ListDeleted        string
+	ListDeleteErrF     string
+	ListStopErrF       string
+	ListReadErrF       string
+	DeleteTitle        string
+	DeleteRunningTitle string
+	DeleteNote         string
+	HelpDelete         string
+	StatusRunning      string
+	StatusDone         string
+	StatusFailed       string
+	AgoJustNow         string
+	AgoMinutesF        string
+	AgoHoursF          string
+	AgoDaysF           string
+	QuitPending        string
+	QuitConfirm        string
+	AnswerInterrupted  string
 
 	// New review form.
 	FormTitle         string
@@ -190,26 +192,28 @@ var en = Strings{
 	ReportLanguage: "English",
 	YesKeys:        []string{"y"},
 
-	ListTitle:         "Reviews",
-	ListEmpty:         "No reviews yet. Press n to start one.",
-	ListHelp:          "←↓↑→/hjkl move · tab repositories · [ ] repository · enter open · n new · d delete · s settings · r refresh · q quit",
-	ListAll:           "All",
-	ListDeleted:       "deleted",
-	ListDeleteErrF:    "could not delete: %s",
-	ListStopErrF:      "could not stop the review: %s",
-	ListReadErrF:      "could not read history: %s",
-	ConfirmDeleteF:    "Delete review %s → %s? (y/n)",
-	ConfirmStopDelF:   "Review %s → %s is still running. Stop and delete it? (y/n)",
-	StatusRunning:     "running",
-	StatusDone:        "done",
-	StatusFailed:      "failed",
-	AgoJustNow:        "just now",
-	AgoMinutesF:       "%dm ago",
-	AgoHoursF:         "%dh ago",
-	AgoDaysF:          "%dd ago",
-	QuitPending:       "A question is still being answered; the answer will be lost if you quit.",
-	QuitConfirm:       "Quit? (y/n)",
-	AnswerInterrupted: "answer interrupted: the TUI was closed before it arrived",
+	ListTitle:          "Reviews",
+	ListEmpty:          "No reviews yet. Press n to start one.",
+	ListHelp:           "←↓↑→/hjkl move · tab repositories · [ ] repository · enter open · n new · d delete · s settings · r refresh · q quit",
+	ListAll:            "All",
+	ListDeleted:        "deleted",
+	ListDeleteErrF:     "could not delete: %s",
+	ListStopErrF:       "could not stop the review: %s",
+	ListReadErrF:       "could not read history: %s",
+	DeleteTitle:        "Delete this review?",
+	DeleteRunningTitle: "This review is still running. Stop and delete it?",
+	DeleteNote:         "The report and the chat are deleted; the repository is not touched.",
+	HelpDelete:         "y delete · n/esc cancel",
+	StatusRunning:      "running",
+	StatusDone:         "done",
+	StatusFailed:       "failed",
+	AgoJustNow:         "just now",
+	AgoMinutesF:        "%dm ago",
+	AgoHoursF:          "%dh ago",
+	AgoDaysF:           "%dd ago",
+	QuitPending:        "A question is still being answered; the answer will be lost if you quit.",
+	QuitConfirm:        "Quit? (y/n)",
+	AnswerInterrupted:  "answer interrupted: the TUI was closed before it arrived",
 
 	FormTitle:         "New review",
 	FieldRepo:         "Repository",
@@ -353,26 +357,28 @@ var ru = Strings{
 	ReportLanguage: "Russian",
 	YesKeys:        []string{"y", "д"},
 
-	ListTitle:         "Ревью",
-	ListEmpty:         "Пока нет ни одного ревью. Нажмите n, чтобы запустить.",
-	ListHelp:          "←↓↑→/hjkl выбор · tab репозитории · [ ] репозиторий · enter открыть · n новое · d удалить · s настройки · r обновить · q выход",
-	ListAll:           "Все",
-	ListDeleted:       "удалено",
-	ListDeleteErrF:    "не удалось удалить: %s",
-	ListStopErrF:      "не удалось остановить ревью: %s",
-	ListReadErrF:      "ошибка чтения истории: %s",
-	ConfirmDeleteF:    "Удалить ревью %s → %s? (y/n)",
-	ConfirmStopDelF:   "Ревью %s → %s ещё идёт. Остановить и удалить? (y/n)",
-	StatusRunning:     "идёт ревью",
-	StatusDone:        "готово",
-	StatusFailed:      "ошибка",
-	AgoJustNow:        "только что",
-	AgoMinutesF:       "%d мин",
-	AgoHoursF:         "%d ч",
-	AgoDaysF:          "%d д",
-	QuitPending:       "Ответ на вопрос ещё не пришёл — при выходе он потеряется.",
-	QuitConfirm:       "Выйти? (y/n)",
-	AnswerInterrupted: "ответ прерван: TUI закрыт до получения ответа",
+	ListTitle:          "Ревью",
+	ListEmpty:          "Пока нет ни одного ревью. Нажмите n, чтобы запустить.",
+	ListHelp:           "←↓↑→/hjkl выбор · tab репозитории · [ ] репозиторий · enter открыть · n новое · d удалить · s настройки · r обновить · q выход",
+	ListAll:            "Все",
+	ListDeleted:        "удалено",
+	ListDeleteErrF:     "не удалось удалить: %s",
+	ListStopErrF:       "не удалось остановить ревью: %s",
+	ListReadErrF:       "ошибка чтения истории: %s",
+	DeleteTitle:        "Удалить это ревью?",
+	DeleteRunningTitle: "Ревью ещё идёт. Остановить и удалить?",
+	DeleteNote:         "Удалятся отчёт и переписка; репозиторий не трогается.",
+	HelpDelete:         "y удалить · n/esc отмена",
+	StatusRunning:      "идёт ревью",
+	StatusDone:         "готово",
+	StatusFailed:       "ошибка",
+	AgoJustNow:         "только что",
+	AgoMinutesF:        "%d мин",
+	AgoHoursF:          "%d ч",
+	AgoDaysF:           "%d д",
+	QuitPending:        "Ответ на вопрос ещё не пришёл — при выходе он потеряется.",
+	QuitConfirm:        "Выйти? (y/n)",
+	AnswerInterrupted:  "ответ прерван: TUI закрыт до получения ответа",
 
 	FormTitle:         "Новое ревью",
 	FieldRepo:         "Репозиторий",
@@ -516,26 +522,28 @@ var nl = Strings{
 	ReportLanguage: "Dutch",
 	YesKeys:        []string{"y", "j"},
 
-	ListTitle:         "Reviews",
-	ListEmpty:         "Nog geen reviews. Druk op n om er een te starten.",
-	ListHelp:          "←↓↑→/hjkl kiezen · tab repositories · [ ] repository · enter openen · n nieuw · d verwijderen · s instellingen · r vernieuwen · q afsluiten",
-	ListAll:           "Alle",
-	ListDeleted:       "verwijderd",
-	ListDeleteErrF:    "kon niet verwijderen: %s",
-	ListStopErrF:      "kon de review niet stoppen: %s",
-	ListReadErrF:      "kon de geschiedenis niet lezen: %s",
-	ConfirmDeleteF:    "Review %s → %s verwijderen? (j/n)",
-	ConfirmStopDelF:   "Review %s → %s loopt nog. Stoppen en verwijderen? (j/n)",
-	StatusRunning:     "bezig",
-	StatusDone:        "klaar",
-	StatusFailed:      "mislukt",
-	AgoJustNow:        "zojuist",
-	AgoMinutesF:       "%dm geleden",
-	AgoHoursF:         "%du geleden",
-	AgoDaysF:          "%dd geleden",
-	QuitPending:       "Er wordt nog een vraag beantwoord; het antwoord gaat verloren als je afsluit.",
-	QuitConfirm:       "Afsluiten? (j/n)",
-	AnswerInterrupted: "antwoord onderbroken: de TUI werd gesloten voordat het binnenkwam",
+	ListTitle:          "Reviews",
+	ListEmpty:          "Nog geen reviews. Druk op n om er een te starten.",
+	ListHelp:           "←↓↑→/hjkl kiezen · tab repositories · [ ] repository · enter openen · n nieuw · d verwijderen · s instellingen · r vernieuwen · q afsluiten",
+	ListAll:            "Alle",
+	ListDeleted:        "verwijderd",
+	ListDeleteErrF:     "kon niet verwijderen: %s",
+	ListStopErrF:       "kon de review niet stoppen: %s",
+	ListReadErrF:       "kon de geschiedenis niet lezen: %s",
+	DeleteTitle:        "Deze review verwijderen?",
+	DeleteRunningTitle: "Deze review loopt nog. Stoppen en verwijderen?",
+	DeleteNote:         "Het rapport en de chat worden verwijderd; de repository blijft ongemoeid.",
+	HelpDelete:         "j verwijderen · n/esc annuleren",
+	StatusRunning:      "bezig",
+	StatusDone:         "klaar",
+	StatusFailed:       "mislukt",
+	AgoJustNow:         "zojuist",
+	AgoMinutesF:        "%dm geleden",
+	AgoHoursF:          "%du geleden",
+	AgoDaysF:           "%dd geleden",
+	QuitPending:        "Er wordt nog een vraag beantwoord; het antwoord gaat verloren als je afsluit.",
+	QuitConfirm:        "Afsluiten? (j/n)",
+	AnswerInterrupted:  "antwoord onderbroken: de TUI werd gesloten voordat het binnenkwam",
 
 	FormTitle:         "Nieuwe review",
 	FieldRepo:         "Repository",

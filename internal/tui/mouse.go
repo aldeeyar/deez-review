@@ -84,7 +84,8 @@ func (m *Model) helpKeys(rendered, help string, x0, y0 int) {
 			col = start + end
 			if ok {
 				x := x0 + ansi.StringWidth(shown[line][:start])
-				m.zones = append(m.zones, zone{x: x, y: y0 + line, w: ansi.StringWidth(text[:end]), h: 1, kind: zoneKey, key: key})
+				w := ansi.StringWidth(strings.TrimRight(text[:end], " "))
+				m.zones = append(m.zones, zone{x: x, y: y0 + line, w: w, h: 1, kind: zoneKey, key: key})
 			}
 			break
 		}
@@ -150,16 +151,22 @@ func keyMsg(name string) tea.KeyMsg {
 
 // modal draws fg (rendered by render, which may add zones relative to the
 // box's content) over bg and moves those zones to where the box lands.
+//
+// A background taller than the terminal loses its top lines on screen, so
+// the box goes over the lines that are shown.
 func (m *Model) modal(bg string, render func() string) string {
-	m.zones.add(0, 0, m.width, m.height, zoneBackdrop, 0, 0)
+	lines := strings.Split(bg, "\n")
+	over := max(len(lines)-m.height, 0)
+	m.zones.add(0, over, m.width, m.height, zoneBackdrop, 0, 0)
 	start := len(m.zones)
 	fg := render()
 	x, y := overlayPos(fg, m.width, m.height)
 	for i := start; i < len(m.zones); i++ {
 		m.zones[i].x += x + 2 // border and padding
-		m.zones[i].y += y + 1
+		m.zones[i].y += over + y + 1
 	}
-	return overlay(bg, fg, m.width, m.height)
+	shown := overlay(strings.Join(lines[over:], "\n"), fg, m.width, m.height)
+	return strings.Join(append(lines[:over:over], shown), "\n")
 }
 
 // choiceSpans are the columns of the options of a choiceRow.
@@ -219,7 +226,7 @@ func (m *Model) wheel(msg tea.MouseMsg) tea.Cmd {
 	switch m.screen {
 	case screenList:
 		l := &m.list
-		if l.confirm != "" {
+		if l.confirm != nil {
 			return nil
 		}
 		if z, ok := m.zones.at(msg.X, msg.Y); ok && z.kind == zoneRepo {
@@ -274,16 +281,20 @@ func (m *Model) press(key string) tea.Cmd {
 
 func (m *Model) click(z zone) tea.Cmd {
 	switch z.kind {
+	case zoneBackdrop:
+		if m.screen == screenList && m.list.confirm != nil {
+			return m.press("esc") // a click beside the question says no
+		}
 	case zoneKey:
 		return m.press(z.key)
 	case zoneRepo:
 		l := &m.list
-		l.confirm, l.msg = "", ""
+		l.msg = ""
 		l.selectRepo(z.i - max(l.repoIndex(), 0))
 		l.side = false
 	case zoneCard:
 		l := &m.list
-		l.confirm, l.msg = "", ""
+		l.msg = ""
 		if l.cursor == z.i && !l.side {
 			return m.press("enter") // a second click opens
 		}

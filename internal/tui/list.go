@@ -38,7 +38,7 @@ type listState struct {
 	top     int           // first grid row on screen
 	side    bool          // focus on the sidebar
 	started bool          // the starting filter was applied
-	confirm string        // ID of the review waiting for y/n on delete
+	confirm *store.Meta   // the review waiting for y/n on delete, shown in a modal
 	sideTop int           // first sidebar row on screen
 	msg     string
 }
@@ -74,6 +74,13 @@ func (l *listState) set(items []*store.Meta, err error, readErrF, curRepo string
 	}
 	if l.repoIndex() < 0 {
 		l.repo = ""
+	}
+	if l.confirm != nil { // show the review as it is now (e.g. no longer running)
+		for _, it := range items {
+			if it.ID == l.confirm.ID {
+				l.confirm = it
+			}
+		}
 	}
 	l.cursor = 0
 	for i, it := range l.visible() {
@@ -220,10 +227,10 @@ func (m *Model) updateList(msg tea.Msg) tea.Cmd {
 	}
 	l := &m.list
 
-	if l.confirm != "" {
+	if l.confirm != nil {
 		// The confirmed review, by ID: a refresh may have moved the cursor.
-		id := l.confirm
-		l.confirm = ""
+		id := l.confirm.ID
+		l.confirm = nil
 		if !m.s.IsYes(key.String()) {
 			l.msg = ""
 			return nil
@@ -293,11 +300,7 @@ func (m *Model) updateList(msg tea.Msg) tea.Cmd {
 		}
 	case "d":
 		if sel := l.selected(); sel != nil {
-			l.confirm = sel.ID
-			l.msg = fmt.Sprintf(m.s.ConfirmDeleteF, sel.Branch, sel.Base)
-			if sel.Status == store.StatusRunning {
-				l.msg = fmt.Sprintf(m.s.ConfirmStopDelF, sel.Branch, sel.Base)
-			}
+			l.confirm = sel
 		}
 	}
 	return nil
@@ -330,7 +333,37 @@ func (m *Model) viewList() string {
 
 	footer := l.msg
 	m.helpKeys(help, m.s.ListHelp, 0, 3+bodyHeight)
-	return title + "\n\n" + body + "\n" + truncate(footer, m.width) + "\n" + help
+	out := title + "\n\n" + body + "\n" + truncate(footer, m.width) + "\n" + help
+	if l.confirm != nil {
+		return m.modal(out, m.viewConfirmDelete)
+	}
+	return out
+}
+
+// viewConfirmDelete asks whether to delete the review in l.confirm.
+func (m *Model) viewConfirmDelete() string {
+	it := m.list.confirm
+	width := min(56, max(m.width-4, 30))
+	inner := width - 4
+	eng := engine.Or(it.Engine)
+	title, style := m.s.DeleteTitle, styleBoxFocus
+	if it.Status == store.StatusRunning {
+		title, style = m.s.DeleteRunningTitle, style.BorderForeground(styleFailed.GetForeground())
+	}
+	var b strings.Builder
+	b.WriteString(styleFailed.Render(ansi.Wrap(title, inner, "")) + "\n\n")
+	icon := m.statusIcon(it.Status) // the spinner can be two cells wide
+	b.WriteString(icon + " " + styleTitle.Render(firstLine(prLabel(it), inner-lipgloss.Width(icon)-1)) + "\n")
+	b.WriteString(styleDim.Render(firstLine("→ "+it.Base, inner)) + "\n")
+	b.WriteString(styleDim.Render(firstLine(repoName(it.Repo)+" · "+eng+" · "+m.ago(it.CreatedAt), inner)) + "\n")
+	if it.Description != "" {
+		b.WriteString(firstLine(it.Description, inner) + "\n")
+	}
+	b.WriteString("\n" + styleDim.Render(ansi.Wrap(m.s.DeleteNote, inner, "")) + "\n\n")
+	help := styleHelp.Width(inner).Render(m.s.HelpDelete)
+	m.helpKeys(help, m.s.HelpDelete, 0, lines(&b))
+	b.WriteString(help)
+	return style.Width(width-2).Padding(0, 1).Render(b.String())
 }
 
 // repoLabel names a filter.
