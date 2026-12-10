@@ -61,6 +61,7 @@ type Model struct {
 	// findingsBusy are the reviews whose findings are being taken.
 	findingsBusy map[string]bool
 	set          settingsState
+	zones        zones // what a click hits, from the last View
 }
 
 // Run starts the TUI.
@@ -85,7 +86,7 @@ func Run(r *runner.Runner, s *i18n.Strings, exe, cwd string, settings Settings) 
 		spin:         sp,
 		asking:       map[string]bool{},
 	}
-	_, err := tea.NewProgram(m, tea.WithAltScreen()).Run()
+	_, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
 	return err
 }
 
@@ -149,6 +150,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		return m, nil
+
+	case tea.MouseMsg:
+		return m, m.mouse(msg)
 
 	case tea.KeyMsg:
 		if m.quitPending {
@@ -237,6 +241,24 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // View implements tea.Model.
 func (m *Model) View() string {
+	m.zones = m.zones[:0]
+	out := m.view()
+	// A view taller than the terminal loses its top lines on screen; the
+	// zones move up with the rest.
+	if over := lipgloss.Height(out) - m.height; over > 0 && m.height > 0 {
+		kept := m.zones[:0]
+		for _, z := range m.zones {
+			z.y -= over
+			if z.y+z.h > 0 {
+				kept = append(kept, z)
+			}
+		}
+		m.zones = kept
+	}
+	return out
+}
+
+func (m *Model) view() string {
 	if m.width == 0 {
 		return ""
 	}

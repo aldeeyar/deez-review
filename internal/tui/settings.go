@@ -8,6 +8,7 @@ import (
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/aldeeyar/deez-review/internal/agent"
 	"github.com/aldeeyar/deez-review/internal/config"
@@ -280,6 +281,7 @@ func (m *Model) viewSettings() string {
 		if i == st.focus {
 			label = styleSelected.Render(label)
 		}
+		m.settingZones(st, i, lipgloss.Width(styleLabel.Render(""))+2, lines(&b))
 		b.WriteString(styleLabel.Render(label) + "  " + m.viewSetting(st, i, st.focus == i) + "\n\n")
 	}
 	if st.err != "" {
@@ -297,11 +299,60 @@ func (m *Model) viewSettings() string {
 	case st.focus == setAgents:
 		help = m.s.HelpSettingsAgents
 	}
+	m.helpKeys(styleHelp.Render(help), help, 0, lines(&b))
 	b.WriteString(styleHelp.Render(help))
 	if st.pick.active {
-		return overlay(b.String(), m.viewAgentPicker(&st.pick), m.width, m.height)
+		return m.modal(b.String(), func() string { return m.viewAgentPicker(&st.pick) })
 	}
 	return b.String()
+}
+
+// settingChoices are the options of setting i as shown (none for the
+// agents, chosen in the picker).
+func (m *Model) settingChoices(st *settingsState, i int) []string {
+	switch i {
+	case setEngine:
+		return engine.Names
+	case setLanguage:
+		return config.Languages
+	case setStrategy:
+		return []string{m.s.StrategyMerge, m.s.StrategyParallel}
+	case setModel:
+		names := make([]string, len(st.models.choices))
+		for j, c := range st.models.choices {
+			names[j] = m.s.CustomChoice
+			if c != customChoice {
+				names[j] = m.modelLabel(st.engineName(), c)
+			}
+		}
+		return names
+	}
+	return nil
+}
+
+// choose picks option j of setting i (focused); the custom model is
+// typed in.
+func (st *settingsState) choose(i, j int) tea.Cmd {
+	switch i {
+	case setEngine:
+		if j != st.engine && j < len(engine.Names) {
+			st.remember()
+			st.engine = j
+			st.load()
+		}
+	case setLanguage:
+		st.language = min(j, len(config.Languages)-1)
+	case setStrategy:
+		st.strategy = min(j, len(agent.Strategies)-1)
+	case setModel:
+		if j < len(st.models.choices) {
+			st.models.idx = j
+			if st.onCustom() {
+				return st.editCustom()
+			}
+		}
+	}
+	return nil
 }
 
 // viewSetting renders the value of field i of st.
@@ -318,8 +369,7 @@ func (m *Model) viewSetting(st *settingsState, i int, focused bool) string {
 		}
 		return out
 	case setStrategy:
-		names := []string{m.s.StrategyMerge, m.s.StrategyParallel}
-		out := choiceRow(names, st.strategy, focused)
+		out := choiceRow(m.settingChoices(st, i), st.strategy, focused)
 		if len(st.agents) < 2 && !agent.IsAuto(st.agents) {
 			out += styleDim.Render("  " + m.s.StrategyOneAgent)
 		}
@@ -328,14 +378,7 @@ func (m *Model) viewSetting(st *settingsState, i int, focused bool) string {
 		if st.editing && focused {
 			return st.input.View()
 		}
-		names := make([]string, len(st.models.choices))
-		for j, c := range st.models.choices {
-			names[j] = m.s.CustomChoice
-			if c != customChoice {
-				names[j] = m.modelLabel(st.engineName(), c)
-			}
-		}
-		return choiceRow(names, st.models.idx, focused)
+		return choiceRow(m.settingChoices(st, i), st.models.idx, focused)
 	}
 	return ""
 }

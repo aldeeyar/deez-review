@@ -1108,3 +1108,203 @@ func TestFindingsLateResultDoesNotSwapCards(t *testing.T) {
 		t.Fatalf("cards swapped: %d items, cursor %d", len(m.findings.items), m.findings.cursor)
 	}
 }
+
+// clickOn clicks the nth (from 0) place where text is on screen.
+func clickOn(t *testing.T, m *Model, text string, nth ...int) {
+	t.Helper()
+	want := 0
+	if len(nth) > 0 {
+		want = nth[0]
+	}
+	screen := strings.Split(ansi.Strip(m.View()), "\n")
+	if over := len(screen) - m.height; over > 0 {
+		screen = screen[over:] // the terminal shows the bottom of a tall view
+	}
+	for y, line := range screen {
+		for off := 0; ; {
+			i := strings.Index(line[off:], text)
+			if i < 0 {
+				break
+			}
+			if want == 0 {
+				x := ansi.StringWidth(line[:off+i])
+				send(m, tea.MouseMsg{X: x, Y: y, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+				m.View() // as the program does after each update
+				return
+			}
+			want--
+			off += i + len(text)
+		}
+	}
+	t.Fatalf("%q not on screen:\n%s", text, ansi.Strip(m.View()))
+}
+
+func wheel(m *Model, x, y int, down bool) {
+	b := tea.MouseButtonWheelUp
+	if down {
+		b = tea.MouseButtonWheelDown
+	}
+	m.View()
+	send(m, tea.MouseMsg{X: x, Y: y, Action: tea.MouseActionPress, Button: b})
+}
+
+func TestMouseList(t *testing.T) {
+	m, _ := newTestModel(t)
+	m.s = i18n.For("en")
+	items := metas("/r/b", "b-new", "/r/a", "a-1", "/r/b", "b-old", "/r/a", "a-2")
+	send(m, tea.WindowSizeMsg{Width: 120, Height: 40}, listMsg{reviews: items})
+	m.View()
+
+	clickOn(t, m, "b-old")
+	if m.screen != screenList || m.list.selected().Branch != "b-old" {
+		t.Fatalf("first click must select: %+v", m.list.selected())
+	}
+	clickOn(t, m, "a ") // the sidebar row of /r/a
+	if m.list.repo != "/r/a" || m.list.side {
+		t.Fatalf("repo %q side %v", m.list.repo, m.list.side)
+	}
+	clickOn(t, m, "All")
+	if m.list.repo != "" {
+		t.Fatalf("repo %q", m.list.repo)
+	}
+	wheel(m, 60, 5, true) // a row down: a-2, the 4th of 3 per row
+	if m.list.selected().Branch != "a-2" {
+		t.Fatalf("wheel: %+v", m.list.selected())
+	}
+	clickOn(t, m, "a-2") // already selected: opens
+	if m.screen != screenDetail || m.detail.id != m.list.selected().ID {
+		t.Fatalf("second click must open: screen %d", m.screen)
+	}
+	clickOn(t, m, "esc back")
+	clickOn(t, m, "n new")
+	if m.screen != screenForm {
+		t.Fatal("a hint must press its key")
+	}
+	clickOn(t, m, "Compare with")
+	if m.form.focus != fieldBase {
+		t.Fatalf("focus %d", m.form.focus)
+	}
+	clickOn(t, m, "Advanced settings")
+	if !m.form.advanced || m.form.focus != fieldAdvanced {
+		t.Fatal("clicking the header must open the advanced settings")
+	}
+	clickOn(t, m, "codex")
+	if m.form.opts.engineName() != "codex" || m.form.focus != fieldOptions+setEngine {
+		t.Fatalf("engine %q", m.form.opts.engineName())
+	}
+}
+
+func TestMouseSettingsAndPicker(t *testing.T) {
+	m, _ := newTestModel(t)
+	m.s = i18n.For("en")
+	stubAgents(t, "go-reviewer", "sec-reviewer")
+	send(m, tea.WindowSizeMsg{Width: 100, Height: 40})
+	m.openSettings()
+	clickOn(t, m, "nl")
+	if config.Languages[m.set.language] != "nl" || m.set.focus != setLanguage {
+		t.Fatalf("language %d", m.set.language)
+	}
+	clickOn(t, m, "built-in") // the agents row opens the picker
+	if !m.set.pick.active {
+		t.Fatalf("picker not open:\n%s", ansi.Strip(m.View()))
+	}
+	clickOn(t, m, "Language") // behind the modal: nothing
+	if !m.set.pick.active || m.set.focus != setAgents {
+		t.Fatal("a click behind the modal must do nothing")
+	}
+	clickOn(t, m, "sec-reviewer")
+	if !slices.Contains(m.set.pick.checked, "sec-reviewer") {
+		t.Fatalf("checked %q", m.set.pick.checked)
+	}
+	clickOn(t, m, "enter done")
+	if m.set.pick.active || !slices.Contains(m.set.agents, "sec-reviewer") {
+		t.Fatalf("agents %q", m.set.agents)
+	}
+}
+
+func TestMouseDetailAndFindings(t *testing.T) {
+	m, st := newTestModel(t)
+	m.s = i18n.For("en")
+	meta, _ := reviewWithFindings(t, st)
+	if err := st.WriteReport(meta.ID, strings.Repeat("line\n\n", 80)); err != nil {
+		t.Fatal(err)
+	}
+	send(m, tea.WindowSizeMsg{Width: 130, Height: 30})
+	m.openDetail(meta.ID)
+	if !m.detail.focusInput {
+		t.Fatal("a done review starts in the question box")
+	}
+	send(m, tea.KeyMsg{Type: tea.KeyDown})
+	if m.detail.vp.YOffset == 0 {
+		t.Fatal("down must scroll while the question is one line")
+	}
+	wheel(m, 10, 5, true)
+	wheel(m, 10, 5, true)
+	if m.detail.vp.YOffset < 4 {
+		t.Fatalf("wheel did not scroll: %d", m.detail.vp.YOffset)
+	}
+	clickOn(t, m, "line")
+	if m.detail.focusInput {
+		t.Fatal("a click on the text must leave the question box")
+	}
+	clickOn(t, m, "ctrl+f suggestions")
+	if m.screen != screenFindings {
+		t.Fatalf("screen %d", m.screen)
+	}
+	clickOn(t, m, "Body not closed")
+	if m.findings.cursor != 2 || m.findings.card {
+		t.Fatalf("cursor %d", m.findings.cursor)
+	}
+	clickOn(t, m, "Body not closed")
+	if !m.findings.card {
+		t.Fatal("second click must open the card")
+	}
+	clickOn(t, m, "esc back")
+	clickOn(t, m, "space pick")
+	if !m.findings.picked[2] {
+		t.Fatal("hint space must pick")
+	}
+}
+
+func TestMouseWhileTypingCustomModel(t *testing.T) {
+	m, _ := newTestModel(t)
+	m.s = i18n.For("en")
+	send(m, tea.WindowSizeMsg{Width: 120, Height: 40})
+	m.openSettings()
+	clickOn(t, m, "custom…")
+	if !m.set.editing {
+		t.Fatal("custom… must start typing")
+	}
+	clickOn(t, m, "codex")
+	if m.set.engineName() != "claude" || !m.set.editing || m.set.focus != setModel {
+		t.Fatalf("a click must not leave the custom input: engine %s", m.set.engineName())
+	}
+}
+
+func TestHelpKeysSkipWrappedWords(t *testing.T) {
+	m := &Model{}
+	help := "enter open · space pick · c copy prompt"
+	m.helpKeys("enter open · space\npick · c copy prompt", help, 0, 0)
+	for _, z := range m.zones {
+		if z.key == "c" && (z.y != 1 || z.x != 7) {
+			t.Fatalf("c zone at %d,%d", z.x, z.y)
+		}
+	}
+	if len(m.zones) != 3 {
+		t.Fatalf("zones %+v", m.zones)
+	}
+}
+
+func TestZonesFollowATallView(t *testing.T) {
+	m, _ := newTestModel(t)
+	m.s = i18n.For("en")
+	send(m, tea.WindowSizeMsg{Width: 120, Height: 16}, key("n"))
+	clickOn(t, m, "Advanced settings")
+	if !m.form.advanced {
+		t.Fatal("not opened")
+	}
+	clickOn(t, m, "codex") // the form is now taller than the screen
+	if m.form.opts.engineName() != "codex" {
+		t.Fatalf("engine %s", m.form.opts.engineName())
+	}
+}

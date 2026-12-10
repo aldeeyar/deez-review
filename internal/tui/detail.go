@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/glamour"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/aldeeyar/deez-review/internal/agent"
 	"github.com/aldeeyar/deez-review/internal/engine"
@@ -177,6 +178,13 @@ func (m *Model) updateDetail(msg tea.Msg) tea.Cmd {
 	}
 
 	if d.focusInput && d.canAsk() {
+		// Arrows scroll the text while the question is one line: they
+		// have nowhere to go in it.
+		if k := key.String(); (k == "up" || k == "down") && d.input.LineCount() <= 1 {
+			var cmd tea.Cmd
+			d.vp, cmd = d.vp.Update(msg)
+			return cmd
+		}
 		if key.String() == "enter" {
 			q := strings.TrimSpace(d.input.Value())
 			if q == "" || m.asking[d.id] {
@@ -213,7 +221,9 @@ func (m *Model) viewDetail() string {
 	d := &m.detail
 	var b strings.Builder
 	if d.meta == nil {
-		b.WriteString(styleFailed.Render(d.err) + "\n\n" + styleHelp.Render(m.s.HelpBack))
+		b.WriteString(styleFailed.Render(d.err) + "\n\n")
+		m.helpKeys(m.s.HelpBack, m.s.HelpBack, 0, lines(&b))
+		b.WriteString(styleHelp.Render(m.s.HelpBack))
 		return b.String()
 	}
 	meta := d.meta
@@ -222,6 +232,7 @@ func (m *Model) viewDetail() string {
 	sub := fmt.Sprintf("%s · %s · %s · %s · %s · %s", repoName(meta.Repo), eng, fmt.Sprintf(m.s.HeaderModelF, m.modelLabel(eng, meta.Model)), m.agentsLabel(meta), meta.CreatedAt.Format(m.s.DateFormat), m.statusText(meta.Status))
 	b.WriteString(truncate(styleTitle.Render(head)+"  "+m.statusIcon(meta.Status)+"  "+styleDim.Render(sub), m.width) + "\n")
 	b.WriteString(styleDim.Render(strings.Repeat("─", m.width)) + "\n")
+	m.zones.add(0, lines(&b), m.width, d.vp.Height, zoneDetailText, 0, 0)
 	b.WriteString(d.vp.View() + "\n")
 
 	switch {
@@ -239,13 +250,16 @@ func (m *Model) viewDetail() string {
 		if d.focusInput {
 			box = styleBoxFocus
 		}
-		b.WriteString(box.Render(d.input.View()) + "\n")
+		in := box.Render(d.input.View())
+		m.zones.add(0, lines(&b), m.width, lipgloss.Height(in), zoneDetailInput, 0, 0)
+		b.WriteString(in + "\n")
 	}
 
 	help := m.s.HelpDetail
 	if d.canAsk() {
 		help = m.s.HelpDetailAsk
 	}
+	m.helpKeys(styleHelp.Render(help), help, 0, lines(&b))
 	b.WriteString(styleHelp.Render(help))
 	return b.String()
 }

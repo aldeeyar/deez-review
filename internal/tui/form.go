@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/bubbles/textarea"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/aldeeyar/deez-review/internal/agent"
 	"github.com/aldeeyar/deez-review/internal/codex"
@@ -300,8 +301,10 @@ func (m *Model) viewForm() string {
 		return styleLabel.Render(text) + "  "
 	}
 	for i := range fieldDesc {
+		m.zones.add(0, lines(&b), m.width, 1, zoneField, i, 0)
 		b.WriteString(label(i, labels[i]) + f.inputs[i].View() + "\n\n")
 	}
+	m.zones.add(0, lines(&b), m.width, 1+lipgloss.Height(f.desc.View()), zoneField, fieldDesc, 0)
 	b.WriteString(label(fieldDesc, labels[fieldDesc]) + "\n" + f.desc.View() + "\n\n")
 
 	head := "▸ " + m.s.FieldAdvanced
@@ -314,9 +317,12 @@ func (m *Model) viewForm() string {
 	if !f.advanced {
 		head += "  " + styleDim.Render(m.optionsSummary())
 	}
+	m.zones.add(0, lines(&b), m.width, 1, zoneField, fieldAdvanced, 0)
 	b.WriteString(truncate(head, m.width) + "\n")
 	if f.advanced {
 		for i, text := range optionLabels(m.s) {
+			m.zones.add(0, lines(&b), m.width, 1, zoneField, fieldOptions+i, 0)
+			m.settingZones(&f.opts, i, 2+lipgloss.Width(styleLabel.Render(""))+2, lines(&b))
 			b.WriteString(truncate("  "+label(fieldOptions+i, text)+m.viewSetting(&f.opts, i, f.focus == fieldOptions+i), m.width) + "\n")
 		}
 		if f.opts.engineName() == engine.Codex {
@@ -351,9 +357,11 @@ func (m *Model) viewForm() string {
 	case f.focus >= fieldOptions:
 		help = m.s.HelpFormModel
 	}
-	b.WriteString(styleHelp.Width(max(m.width, 1)).Render(help))
+	rendered := styleHelp.Width(max(m.width, 1)).Render(help)
+	m.helpKeys(rendered, help, 0, lines(&b))
+	b.WriteString(rendered)
 	if f.opts.pick.active {
-		return overlay(b.String(), m.viewAgentPicker(&f.opts.pick), m.width, m.height)
+		return m.modal(b.String(), func() string { return m.viewAgentPicker(&f.opts.pick) })
 	}
 	return b.String()
 }

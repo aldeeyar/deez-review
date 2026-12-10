@@ -329,6 +329,7 @@ func (m *Model) viewList() string {
 	body = lipgloss.NewStyle().Height(bodyHeight).MaxHeight(bodyHeight).MaxWidth(max(m.width, 1)).Render(body)
 
 	footer := l.msg
+	m.helpKeys(help, m.s.ListHelp, 0, 3+bodyHeight)
 	return title + "\n\n" + body + "\n" + truncate(footer, m.width) + "\n" + help
 }
 
@@ -370,6 +371,9 @@ func (m *Model) viewSide(height int) string {
 	}
 	l.sideTop = max(min(l.sideTop, len(lines)-fit), 0)
 	lines = lines[l.sideTop:min(l.sideTop+fit, len(lines))]
+	for j := range lines {
+		m.zones.add(0, 3+j, sideWidth, 1, zoneRepo, l.sideTop+j, 0) // under the title and the top border
+	}
 	style := styleBox
 	if l.side {
 		style = styleBoxFocus
@@ -391,6 +395,11 @@ func (m *Model) viewGrid(cols, rows int) string {
 			if c > 0 {
 				cards = append(cards, strings.Repeat(" ", cardGap))
 			}
+			x := c * (cardWidth + cardGap)
+			if showSide(m.width) {
+				x += sideWidth + cardGap
+			}
+			m.zones.add(x, 2+(r-l.top)*cardHeight, cardWidth, cardHeight, zoneCard, i, 0)
 			cards = append(cards, m.viewCard(items[i], i == l.cursor))
 		}
 		if len(cards) == 0 {

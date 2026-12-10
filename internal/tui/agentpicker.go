@@ -227,6 +227,7 @@ func (m *Model) viewAgentPicker(p *agentPicker) string {
 	line = ansi.Truncate(line, inner-len(pos)-1, "")
 	b.WriteString(line + strings.Repeat(" ", max(inner-lipgloss.Width(line)-len(pos), 1)) + styleDim.Render(pos) + "\n")
 	for i := p.top; i < min(p.top+rows, len(shown)); i++ {
+		m.zones.add(0, lines(&b), inner, 1, zonePick, i, 0)
 		o := shown[i]
 		marker := "  "
 		if i == p.cursor {
@@ -271,11 +272,19 @@ func (m *Model) viewAgentPicker(p *agentPicker) string {
 	case p.filtering:
 		help = m.s.HelpAgentFilter
 	}
-	b.WriteString("\n" + styleHelp.Width(inner).Render(help))
+	b.WriteString("\n")
+	rendered := styleHelp.Width(inner).Render(help)
+	m.helpKeys(rendered, help, 0, lines(&b))
+	b.WriteString(rendered)
 	return styleBoxFocus.Width(width-2).Padding(0, 1).Render(b.String())
 }
 
 // overlay draws fg centered over bg, a screen of width×height cells.
+// overlayPos is where overlay puts fg's top left corner.
+func overlayPos(fg string, width, height int) (x, y int) {
+	return max((width-lipgloss.Width(fg))/2, 0), max((height-lipgloss.Height(fg))/2, 0)
+}
+
 func overlay(bg, fg string, width, height int) string {
 	lines := strings.Split(bg, "\n")
 	for len(lines) < height {
@@ -283,8 +292,7 @@ func overlay(bg, fg string, width, height int) string {
 	}
 	fgLines := strings.Split(fg, "\n")
 	fw := lipgloss.Width(fg)
-	x := max((width-fw)/2, 0)
-	y := max((height-len(fgLines))/2, 0)
+	x, y := overlayPos(fg, width, height)
 	for i, fl := range fgLines {
 		row := y + i
 		for row >= len(lines) {

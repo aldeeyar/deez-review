@@ -363,9 +363,10 @@ func (m *Model) viewFindings() string {
 		body = m.viewFindingGrid(bodyHeight)
 	}
 	b.WriteString(lipgloss.NewStyle().Height(bodyHeight).MaxHeight(bodyHeight).MaxWidth(max(m.width, 1)).Render(body) + "\n")
+	m.helpKeys(help, map[bool]string{false: m.s.HelpFindings, true: m.s.HelpFindingCard}[f.card], 0, lines(&b)+1)
 	b.WriteString(truncate(f.msg, m.width) + "\n" + help)
 	if f.fix != nil {
-		return overlay(b.String(), m.viewFix(), m.width, m.height)
+		return m.modal(b.String(), m.viewFix)
 	}
 	return b.String()
 }
@@ -381,6 +382,7 @@ func (m *Model) viewFindingGrid(height int) string {
 			if c > 0 {
 				cards = append(cards, strings.Repeat(" ", cardGap))
 			}
+			m.zones.add(c*(findingWidth+cardGap), 2+(r-f.top)*findingHeight, findingWidth, findingHeight, zoneFinding, r*cols+c, 0)
 			cards = append(cards, m.viewFindingCard(r*cols+c))
 		}
 		lines = append(lines, lipgloss.JoinHorizontal(lipgloss.Top, cards...))
@@ -677,7 +679,10 @@ func (m *Model) viewFix() string {
 			help = m.s.HelpFixRetry
 		}
 	}
-	b.WriteString("\n" + styleHelp.Width(inner).Render(help))
+	b.WriteString("\n")
+	rendered := styleHelp.Width(inner).Render(help)
+	m.helpKeys(rendered, help, 0, lines(&b))
+	b.WriteString(rendered)
 	return styleBoxFocus.Width(width-2).Padding(0, 1).Render(b.String())
 }
 
