@@ -69,6 +69,11 @@ func Args(req Request, sessionFlag string) []string {
 	if req.Model != "" {
 		args = append(args, "--model", req.Model) // overrides the agent's model
 	}
+	if req.Untrusted {
+		// The repository's .claude/settings.json could run hooks and widen
+		// permissions; only the user's own settings apply.
+		args = append(args, "--setting-sources", "user")
+	}
 	args = append(args, sessionFlag, req.SessionID)
 	return append(args, "--", req.Prompt) // --allowedTools is variadic; end flags before the prompt
 }

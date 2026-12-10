@@ -149,3 +149,16 @@ func TestBuiltinAgentArgsOnEveryCall(t *testing.T) {
 		}
 	}
 }
+
+func TestUntrustedRepoLoadsOnlyUserSettings(t *testing.T) {
+	has := func(args []string) bool {
+		i := slices.Index(args, "--setting-sources")
+		return i >= 0 && i+1 < len(args) && args[i+1] == "user"
+	}
+	if args := Args(Request{SessionID: "s", Prompt: "p", Untrusted: true}, "--session-id"); !has(args) {
+		t.Fatalf("untrusted args %q", args)
+	}
+	if args := Args(Request{SessionID: "s", Prompt: "p"}, "--session-id"); has(args) {
+		t.Fatalf("trusted args %q", args)
+	}
+}

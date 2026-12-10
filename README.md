@@ -90,7 +90,7 @@ A branch is compared with `git diff base...branch`, so only the branch's own com
 
 ### Reviewing a pull request
 
-Give a PR link instead of a branch (on the command line or in the TUI's "Branch" field), inside a clone of that repository. deez-review fetches the PR's head into `origin/pr/<n>` (it works for PRs from forks too; your working tree and checked-out branch are untouched) and reviews it. Nothing is posted to the PR.
+Give a PR link instead of a branch (on the command line or in the TUI's "Branch" field), from any folder: `deez-review https://github.com/acme/app/pull/42`. deez-review finds a clone of the PR's repository by its `origin`: the current folder (or the TUI's "Repository"), then the folders of earlier reviews, then the folders in [`repo_dirs`](#configuration). Without a clone, it clones the repository into `~/.local/share/deez-review/repos/<host>/<owner>/<repo>` (with `gh` if it is installed, so private repositories work after `gh auth login`; otherwise with `git`) and reuses that clone next time. It then fetches the PR's head into `origin/pr/<n>` (it works for PRs from forks too; your working tree and checked-out branch are untouched) and reviews it. Nothing is posted to the PR.
 
 If the [GitHub CLI](https://cli.github.com) (`gh`) is installed and logged in, the PR's base branch is used as the base and its title and description as the task description, unless you give your own. For GitHub Enterprise, log in with `gh auth login --hostname <your host>`. Without `gh`, PR links still work: the base is the default branch and there is no description.
 
@@ -116,7 +116,8 @@ Change the settings in the TUI (`s`) or edit `~/.config/deez-review/config.json`
   "engine": "claude",
   "multi_agent": "merge",
   "claude": { "agents": [], "model": "" },
-  "codex": { "agents": ["ecc-go-reviewer", "wshobson-security-auditor"], "model": "" }
+  "codex": { "agents": ["ecc-go-reviewer", "wshobson-security-auditor"], "model": "" },
+  "repo_dirs": ["~/go/src"]
 }
 ```
 
@@ -129,6 +130,7 @@ Change the settings in the TUI (`s`) or edit `~/.config/deez-review/config.json`
 | `claude.model` | Default Claude model: `opus`, `sonnet`, `haiku`, `fable` or a full model name. `""` keeps the agent's model; the TUI form then preselects the model of your last review |
 | `codex.agents` | Same as `claude.agents`; Codex has no agents of its own, so it follows their instructions. Plugin agents don't work here |
 | `codex.model` | Default Codex model; the settings offer the models your Codex lists. `""` keeps the model from your Codex config |
+| `repo_dirs` | Optional folders searched (3 levels deep) for a clone of a PR's repository before cloning it, e.g. `["~/go/src", "~/work"]` |
 
 Codex runs in a read-only sandbox.
 

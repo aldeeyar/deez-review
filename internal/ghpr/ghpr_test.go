@@ -21,6 +21,14 @@ func TestParse(t *testing.T) {
 		{"https://github.com/acme/app/pull/x", PR{}, false},
 		{"https://github.com/acme/app/pull/0", PR{}, false},
 		{"git@github.com:acme/app.git", PR{}, false},
+		// Names become folder names and arguments.
+		{"https://github.com/%2e%2e/%2e%2e/pull/1", PR{}, false},
+		{"https://github.com/acme/../pull/1", PR{}, false},
+		{"https://github.com/acme/.git/pull/1", PR{}, false},
+		{"https://github.com/-x/app/pull/1", PR{}, false},
+		{"https://github.com/acme/a%2Fb/pull/1", PR{}, false},
+		{"https://../acme/app/pull/1", PR{}, false},
+		{"https://github.com/acme/my.app_v-2/pull/3", PR{"github.com", "acme", "my.app_v-2", 3}, true},
 	}
 	for _, tt := range tests {
 		got, ok := Parse(tt.in)

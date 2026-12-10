@@ -98,6 +98,14 @@ type Runner struct {
 	Strategy string
 	// Home is the user's home, where ~/.claude/agents is.
 	Home string
+	// RepoDirs are folders searched for a clone of a PR's repository
+	// when the review's folder is not one (e.g. "~/go/src").
+	RepoDirs []string
+	// ClonesDir is where a PR's repository is cloned when no clone is
+	// found ("" = never clone).
+	ClonesDir string
+	// Clone clones https://host/owner/repo into dest (nil = gitx.CloneGitHub).
+	Clone func(host, owner, repo, dest string) error
 	// CheckAgent, if set, validates the agents of a new review with
 	// engine eng in repo before it is created.
 	CheckAgent func(repo, eng string, names []string) error
@@ -111,14 +119,26 @@ func (r *Runner) Create(in NewReview) (*store.Meta, error) {
 	if branch == "" {
 		return nil, ErrNoBranch
 	}
-	repo, err := gitx.Toplevel(in.Repo)
-	if err != nil {
-		return nil, err
+	var repo, prURL, prTitle string
+	prText, cloned := false, false
+	pr, isPR := ghpr.Parse(branch)
+	if isPR {
+		// Any clone of the PR's repository will do; the folder given is
+		// only the first place looked at.
+		located, ours, err := r.locatePRRepo(in.Repo, pr)
+		if err != nil {
+			return nil, err
+		}
+		repo, cloned = located, ours
+	} else {
+		top, err := gitx.Toplevel(in.Repo)
+		if err != nil {
+			return nil, err
+		}
+		repo = top
 	}
-	var prURL, prTitle string
-	prText := false
-	if pr, ok := ghpr.Parse(branch); ok {
-		info, err := fetchPR(repo, pr)
+	if isPR {
+		info, err := fetchPR(repo, pr, cloned)
 		if err != nil {
 			return nil, err
 		}
@@ -185,6 +205,7 @@ func (r *Runner) Create(in NewReview) (*store.Meta, error) {
 		Language:    lang,
 		Agents:      agents,
 		Auto:        auto,
+		Cloned:      cloned,
 		Strategy:    strategy,
 		Engine:      eng,
 		// Codex picks its own and it is saved after the review; a parallel
@@ -220,9 +241,11 @@ func (r *Runner) pickAgents(m *store.Meta, baseRef, branchRef string) error {
 
 // fetchPR checks that the PR belongs to repo's origin and fetches its head;
 // gh, when it is there, adds the base branch, title and description.
-func fetchPR(repo string, pr ghpr.PR) (ghpr.Info, error) {
+// ours: repo is our clone of pr's repository, whose origin may carry a
+// newer name after a rename.
+func fetchPR(repo string, pr ghpr.PR, ours bool) (ghpr.Info, error) {
 	remote, err := gitx.RemoteURL(repo)
-	if err != nil || !ghpr.SameRepo(remote, pr) && !sameRepoResolved(repo, remote, pr) {
+	if !ours && (err != nil || !ghpr.SameRepo(remote, pr) && !sameRepoResolved(repo, remote, pr)) {
 		return ghpr.Info{}, &PRRepoError{PR: pr.Owner + "/" + pr.Repo, Remote: cmp.Or(ghpr.Redact(remote), "-")}
 	}
 	if err := gitx.FetchPR(repo, pr.Number); err != nil {
@@ -543,6 +566,7 @@ func (r *Runner) ask(ctx context.Context, m *store.Meta, question string) (strin
 func (r *Runner) request(m *store.Meta, sessionID, prompt string, agents []string) (engine.Request, error) {
 	req := engine.Request{
 		Dir:       m.Repo,
+		Untrusted: m.Cloned,
 		SessionID: sessionID,
 		Agent:     agent.Resolve(""),
 		Model:     m.Model,

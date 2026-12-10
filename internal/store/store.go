@@ -57,6 +57,7 @@ type Meta struct {
 	Agent       string    `json:"agent,omitempty"`    // before several agents; read into Agents
 	Agents      []string  `json:"agents,omitempty"`   // none = the built-in reviewer
 	Auto        bool      `json:"auto,omitempty"`     // Agents were picked from the changed files
+	Cloned      bool      `json:"cloned,omitempty"`   // Repo is deez-review's own clone of a PR's repository: untrusted
 	Strategy    string    `json:"strategy,omitempty"` // with several agents: "merge" or "parallel"
 	Engine      string    `json:"engine,omitempty"`   // "claude" or "codex"; "" = claude
 	SessionID   string    `json:"session_id"`

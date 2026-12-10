@@ -20,6 +20,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -235,6 +236,8 @@ func applyConfig(r *runner.Runner, cfg config.Config, env setup.Env) {
 	r.ReportLanguage = s.ReportLanguage
 	r.Agents = names
 	r.Strategy = cfg.MultiAgent
+	r.RepoDirs = cfg.RepoDirs
+	r.ClonesDir = filepath.Join(env.DataDir, "repos")
 	r.Home = env.Home
 	r.CheckAgent = func(repo, eng string, names []string) error {
 		// Codex and merged agents read agent files; a plugin agent has

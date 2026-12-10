@@ -14,6 +14,7 @@ import (
 	"github.com/aldeeyar/deez-review/internal/codex"
 	"github.com/aldeeyar/deez-review/internal/config"
 	"github.com/aldeeyar/deez-review/internal/engine"
+	"github.com/aldeeyar/deez-review/internal/ghpr"
 	"github.com/aldeeyar/deez-review/internal/gitx"
 	"github.com/aldeeyar/deez-review/internal/i18n"
 	"github.com/aldeeyar/deez-review/internal/runner"
@@ -231,6 +232,13 @@ func (m *Model) updateForm(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
+// isPR reports whether the branch field holds a pull request link; its
+// repository is then found or cloned, so the repository field is optional.
+func (f *formState) isPR() bool {
+	_, ok := ghpr.Parse(f.inputs[fieldBranch].Value())
+	return ok
+}
+
 // input collects the form values.
 func (f *formState) input() runner.NewReview {
 	f.opts.remember()
@@ -281,6 +289,10 @@ func (m *Model) viewForm() string {
 	var b strings.Builder
 	b.WriteString(styleTitle.Render(m.s.FormTitle) + styleDim.Render(" · "+f.opts.engineName()) + "\n\n")
 	labels := fieldLabels(m.s)
+	f.inputs[fieldRepo].Placeholder = m.s.PlaceholderRepo
+	if f.isPR() {
+		f.inputs[fieldRepo].Placeholder = m.s.PlaceholderRepoPR
+	}
 	label := func(i int, text string) string {
 		if i == f.focus {
 			text = styleSelected.Render(text)
@@ -314,7 +326,11 @@ func (m *Model) viewForm() string {
 	b.WriteString("\n")
 	switch {
 	case f.busy:
-		b.WriteString(m.spin.View() + " " + m.s.FormBusy + "\n")
+		busy := m.s.FormBusy
+		if f.isPR() {
+			busy = m.s.FormBusyPR
+		}
+		b.WriteString(m.spin.View() + " " + busy + "\n")
 	case f.err != "":
 		b.WriteString(styleFailed.Render(f.err) + "\n")
 	default:

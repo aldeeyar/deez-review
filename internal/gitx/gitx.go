@@ -151,3 +151,46 @@ func run(dir string, timeout time.Duration, args ...string) (string, error) {
 	out, err := cmd.Output()
 	return strings.TrimSpace(string(out)), err
 }
+
+// cloneTimeout bounds cloning a whole repository.
+const cloneTimeout = 15 * time.Minute
+
+// CloneGitHub clones https://host/owner/repo into dest, never prompting.
+// It uses the gh CLI when it is installed (its login reaches private
+// repositories, and later fetches in the clone use it too), else git.
+func CloneGitHub(host, owner, repo, dest string) error {
+	url := fmt.Sprintf("https://%s/%s/%s", host, owner, repo)
+	env := append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GH_PROMPT_DISABLED=1", "GIT_SSH_COMMAND=ssh -o BatchMode=yes")
+	var ghErr error
+	if gh, err := exec.LookPath("gh"); err == nil {
+		if ghErr = runCmd(env, cloneTimeout, gh, "repo", "clone", url, dest, "--", "-q"); ghErr == nil {
+			// Only this clone's https fetches ask gh for the token, as
+			// `gh auth setup-git` would do globally.
+			key := "credential.https://" + host + ".helper"
+			_, _ = run(dest, cmdTimeout, "config", "--local", key, "")
+			_, _ = run(dest, cmdTimeout, "config", "--local", "--add", key, "!'"+gh+"' auth git-credential")
+			return nil
+		}
+		_ = os.RemoveAll(dest)
+	}
+	err := runCmd(env, cloneTimeout, "git", "clone", "-q", url+".git", dest)
+	if err != nil && ghErr != nil {
+		return fmt.Errorf("gh: %v; git: %w", ghErr, err)
+	}
+	return err
+}
+
+// runCmd runs a command, returning its stderr as the error.
+func runCmd(env []string, timeout time.Duration, name string, args ...string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		if msg := strings.TrimSpace(string(out)); msg != "" {
+			return fmt.Errorf("%w: %s", err, msg)
+		}
+	}
+	return err
+}

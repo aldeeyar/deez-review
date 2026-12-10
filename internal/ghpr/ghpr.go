@@ -46,7 +46,26 @@ func Parse(s string) (PR, bool) {
 	if err != nil || n <= 0 {
 		return PR{}, false
 	}
-	return PR{Host: strings.ToLower(u.Hostname()), Owner: parts[0], Repo: strings.TrimSuffix(parts[1], ".git"), Number: n}, true
+	p := PR{Host: strings.ToLower(u.Hostname()), Owner: parts[0], Repo: strings.TrimSuffix(parts[1], ".git"), Number: n}
+	// They become folder names and command arguments: only what GitHub
+	// allows in names, never "..", "." or a leading "-".
+	if !validName(p.Host) || !validName(p.Owner) || !validName(p.Repo) {
+		return PR{}, false
+	}
+	return p, true
+}
+
+// validName reports whether s is a plain host, owner or repository name.
+func validName(s string) bool {
+	if s == "" || s == "." || s == ".." || strings.HasPrefix(s, "-") || strings.HasPrefix(s, ".") {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 // SameRepo reports whether a git remote URL (scp-like git@host:o/r.git,

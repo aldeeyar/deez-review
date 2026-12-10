@@ -3,12 +3,15 @@ package runner
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/aldeeyar/deez-review/internal/agent"
 	"github.com/aldeeyar/deez-review/internal/engine"
@@ -407,13 +410,17 @@ func TestCreateFromPRLink(t *testing.T) {
 			t.Fatalf("meta %+v", m)
 		}
 	})
-	t.Run("other repository", func(t *testing.T) {
+	t.Run("other repository, no clone anywhere", func(t *testing.T) {
 		repo := prRepo(t)
-		r := &Runner{Store: store.New(t.TempDir()), Engines: only(&fakeClaude{})}
+		r := &Runner{Store: store.New(t.TempDir()), Engines: only(&fakeClaude{}),
+			Clone: func(string, string, string, string) error { return errors.New("repository not found") }, ClonesDir: t.TempDir()}
 		_, err := r.Create(NewReview{Repo: repo.Dir, Branch: "https://github.test/acme/other/pull/7"})
-		var repoErr *PRRepoError
-		if !errors.As(err, &repoErr) || repoErr.PR != "acme/other" {
+		var cloneErr *PRCloneError
+		if !errors.As(err, &cloneErr) || cloneErr.Repo != "acme/other" || !strings.Contains(err.Error(), "repository not found") {
 			t.Fatalf("err = %v", err)
+		}
+		if entries, _ := os.ReadDir(filepath.Join(r.ClonesDir, "github.test", "acme")); len(entries) != 0 {
+			t.Fatalf("a failed clone left %v", entries)
 		}
 	})
 	t.Run("missing PR", func(t *testing.T) {
@@ -589,4 +596,217 @@ func TestCreateWithReviewOptions(t *testing.T) {
 	if _, err := r.Create(NewReview{Repo: repo.Dir, Branch: "feat", SetAgents: true, Agents: []string{"a", "b"}, Strategy: "vote"}); err == nil {
 		t.Fatal("unknown strategy accepted")
 	}
+}
+
+// fakeCloneOf clones repo's origin like gitx.CloneGitHub would clone the
+// GitHub repository, counting the clones.
+func fakeCloneOf(t *testing.T, repo *testutil.Repo, calls *int) func(host, owner, name, dest string) error {
+	return func(host, owner, name, dest string) error {
+		*calls++
+		if host != "github.test" || owner != "acme" || name != "app" {
+			return fmt.Errorf("unexpected %s/%s/%s", host, owner, name)
+		}
+		for _, args := range [][]string{
+			{"clone", "-q", repo.Origin, dest},
+			{"-C", dest, "config", "url." + repo.Origin + ".insteadOf", "git@github.test:acme/app.git"},
+			{"-C", dest, "remote", "set-url", "origin", "git@github.test:acme/app.git"},
+		} {
+			if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+				return fmt.Errorf("%v: %s", err, out)
+			}
+		}
+		return nil
+	}
+}
+
+func TestPRLinkFindsOrClonesTheRepository(t *testing.T) {
+	const link = "https://github.test/acme/app/pull/7"
+	withGH(t, "exit 1")
+	elsewhere := t.TempDir() // not a repository
+
+	t.Run("a repository reviewed before", func(t *testing.T) {
+		repo := prRepo(t)
+		r := &Runner{Store: store.New(t.TempDir()), Engines: only(&fakeClaude{})}
+		if err := r.Store.Create(&store.Meta{Repo: t.TempDir(), Branch: "x"}); err != nil { // gone or unrelated
+			t.Fatal(err)
+		}
+		if err := r.Store.Create(&store.Meta{Repo: repo.Dir, Branch: "x"}); err != nil {
+			t.Fatal(err)
+		}
+		m, err := r.Create(NewReview{Repo: elsewhere, Branch: link})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Repo != repo.Dir || m.Branch != "pr/7" {
+			t.Fatalf("meta %+v", m)
+		}
+	})
+
+	t.Run("a clone under repo_dirs", func(t *testing.T) {
+		repo := prRepo(t)
+		root := t.TempDir()
+		deep := filepath.Join(root, "src", "github.test", "app")
+		if err := os.MkdirAll(filepath.Dir(deep), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(repo.Dir, deep); err != nil {
+			t.Fatal(err)
+		}
+		other := testutil.NewRepo(t) // another repository on the way
+		if err := os.Rename(other.Dir, filepath.Join(root, "src", "aaa")); err != nil {
+			t.Fatal(err)
+		}
+		r := &Runner{Store: store.New(t.TempDir()), Engines: only(&fakeClaude{}), RepoDirs: []string{root}}
+		m, err := r.Create(NewReview{Branch: link})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := filepath.EvalSymlinks(m.Repo); got != mustEval(t, deep) {
+			t.Fatalf("repo %q, want %q", m.Repo, deep)
+		}
+		r.RepoDirs = []string{filepath.Dir(root)}
+		r.Store = store.New(t.TempDir())
+		r.Clone = func(string, string, string, string) error { return errors.New("no network") }
+		r.ClonesDir = t.TempDir()
+		if _, err := r.Create(NewReview{Branch: link}); err == nil {
+			t.Fatal("found a clone deeper than the search depth")
+		}
+	})
+
+	t.Run("cloned once, then reused", func(t *testing.T) {
+		repo := prRepo(t)
+		calls := 0
+		r := &Runner{Store: store.New(t.TempDir()), Engines: only(&fakeClaude{}), ClonesDir: t.TempDir(), Clone: fakeCloneOf(t, repo, &calls)}
+		m, err := r.Create(NewReview{Repo: elsewhere, Branch: link})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := filepath.Join(r.ClonesDir, "github.test", "acme", "app")
+		if m.Repo != mustEval(t, want) && m.Repo != want || m.Base != "main" {
+			t.Fatalf("meta %+v, want repo %s", m, want)
+		}
+		r.Store = store.New(t.TempDir()) // no history: the clone itself is found
+		m2, err := r.Create(NewReview{Branch: link})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if calls != 1 || m2.Repo != m.Repo {
+			t.Fatalf("clones %d, repo %q", calls, m2.Repo)
+		}
+		fake := &fakeClaude{}
+		r.Engines = only(fake)
+		if _, err := r.Run(context.Background(), m2.ID); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(fake.lastPrompt, "origin/pr/7") {
+			t.Fatal("cloned repository not reviewed at the PR ref")
+		}
+		if !m2.Cloned || !slices.Equal(fake.untrusted, []bool{true}) {
+			t.Fatalf("our clone must run untrusted: cloned %v, calls %v", m2.Cloned, fake.untrusted)
+		}
+	})
+
+	t.Run("renamed repository: the clone is kept", func(t *testing.T) {
+		repo := prRepo(t)
+		calls := 0
+		inner := fakeCloneOf(t, repo, &calls)
+		r := &Runner{Store: store.New(t.TempDir()), Engines: only(&fakeClaude{}), ClonesDir: t.TempDir(),
+			Clone: func(host, owner, name, dest string) error {
+				if err := inner(host, owner, name, dest); err != nil {
+					return err
+				}
+				// GitHub answers with the new name.
+				out, err := exec.Command("git", "-C", dest, "remote", "set-url", "origin", "git@github.test:acme/renamed.git").CombinedOutput()
+				if err != nil {
+					return fmt.Errorf("%v: %s", err, out)
+				}
+				return exec.Command("git", "-C", dest, "config", "url."+repo.Origin+".insteadOf", "git@github.test:acme/renamed.git").Run()
+			}}
+		for range 2 {
+			r.Store = store.New(t.TempDir())
+			if _, err := r.Create(NewReview{Branch: link}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if calls != 1 {
+			t.Fatalf("cloned %d times", calls)
+		}
+	})
+
+	t.Run("a folder with another repository is never removed", func(t *testing.T) {
+		other := testutil.NewRepo(t)
+		clones := t.TempDir()
+		target := filepath.Join(clones, "github.test", "acme", "app")
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(other.Dir, target); err != nil {
+			t.Fatal(err)
+		}
+		r := &Runner{Store: store.New(t.TempDir()), Engines: only(&fakeClaude{}), ClonesDir: clones,
+			Clone: func(string, string, string, string) error { t.Fatal("must not clone over it"); return nil }}
+		var cloneErr *PRCloneError
+		if _, err := r.Create(NewReview{Branch: link}); !errors.As(err, &cloneErr) {
+			t.Fatalf("err = %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(target, "README.md")); err != nil {
+			t.Fatal("the existing repository was removed")
+		}
+	})
+
+	t.Run("an unfinished clone is cleaned up", func(t *testing.T) {
+		repo := prRepo(t)
+		calls := 0
+		clones := t.TempDir()
+		stale := filepath.Join(clones, "github.test", "acme", ".app-123")
+		fresh := filepath.Join(clones, "github.test", "acme", ".app-456")
+		for _, d := range []string{stale, fresh} {
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		old := time.Now().Add(-3 * time.Hour)
+		if err := os.Chtimes(stale, old, old); err != nil {
+			t.Fatal(err)
+		}
+		r := &Runner{Store: store.New(t.TempDir()), Engines: only(&fakeClaude{}), ClonesDir: clones, Clone: fakeCloneOf(t, repo, &calls)}
+		if _, err := r.Create(NewReview{Branch: link}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(stale); !os.IsNotExist(err) {
+			t.Fatal("stale clone folder kept")
+		}
+		if _, err := os.Stat(fresh); err != nil {
+			t.Fatal("a clone that may still run was removed")
+		}
+	})
+}
+
+func TestCloneGitHubFallsBackToGit(t *testing.T) {
+	repo := prRepo(t)
+	withGH(t, "echo 'gh: not logged in' >&2; exit 1")
+	cfg := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(cfg, []byte("[url \""+repo.Origin+"\"]\n\tinsteadOf = https://github.test/acme/app.git\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
+	dest := filepath.Join(t.TempDir(), "app")
+	if err := gitx.CloneGitHub("github.test", "acme", "app", dest); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", dest, "log", "-1", "--format=%s").Output(); err != nil || len(out) == 0 {
+		t.Fatalf("not cloned: %v", err)
+	}
+	if err := gitx.CloneGitHub("github.test", "acme", "missing", filepath.Join(t.TempDir(), "x")); err == nil || !strings.Contains(err.Error(), "not logged in") {
+		t.Fatalf("err = %v: both errors expected", err)
+	}
+}
+
+func mustEval(t *testing.T, p string) string {
+	t.Helper()
+	got, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
 }

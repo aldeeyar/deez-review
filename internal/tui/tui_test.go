@@ -859,3 +859,17 @@ func TestOverlayKeepsWideLinesInWidth(t *testing.T) {
 		}
 	}
 }
+
+func TestFormPRLinkMakesRepositoryOptional(t *testing.T) {
+	m, _ := newTestModel(t)
+	m.s = i18n.For("en")
+	send(m, tea.WindowSizeMsg{Width: 120, Height: 40})
+	m.openForm() // no current repository
+	m.form.inputs[fieldBranch].SetValue("https://github.com/acme/app/pull/5")
+	if !strings.Contains(ansi.Strip(m.View()), "found or cloned automatically") {
+		t.Fatal("the repository field must say it is optional for a PR link")
+	}
+	if in := m.form.input(); in.Repo != "" || in.Branch != "https://github.com/acme/app/pull/5" {
+		t.Fatalf("input %+v", in)
+	}
+}

@@ -21,6 +21,7 @@ type fakeClaude struct {
 	models      []string // model passed on each call
 	agents      []string // agent name passed on each call
 	instr       []string // instructions passed on each Start
+	untrusted   []bool   // Untrusted of each Start
 }
 
 func (f *fakeClaude) Start(_ context.Context, req engine.Request) (engine.Result, error) {
@@ -29,6 +30,7 @@ func (f *fakeClaude) Start(_ context.Context, req engine.Request) (engine.Result
 	f.models = append(f.models, model)
 	f.startCalls = append(f.startCalls, sid)
 	f.instr = append(f.instr, req.Instructions)
+	f.untrusted = append(f.untrusted, req.Untrusted)
 	f.lastPrompt = prompt
 	if f.startErr != nil {
 		return engine.Result{}, f.startErr

@@ -55,6 +55,7 @@ type Strings struct {
 	ModelFromAgent    string
 	ModelDefault      string
 	FormBusy          string
+	FormBusyPR        string
 	HelpForm          string
 	HelpFormBase      string
 	HelpFormModel     string
@@ -111,6 +112,8 @@ type Strings struct {
 	ErrEmptyQuestion  string
 	ErrPRRepoF        string
 	ErrPRFetchF       string
+	ErrPRCloneF       string
+	PlaceholderRepoPR string
 
 	// CLI.
 	CLIStartingF string
@@ -182,6 +185,7 @@ var en = Strings{
 	ModelFromAgent:    "agent's",
 	ModelDefault:      "default",
 	FormBusy:          "checking branches and starting the review…",
+	FormBusyPR:        "finding or cloning the repository, fetching the PR…",
 	HelpForm:          "tab/↑↓ field · enter next · ctrl+s start · esc back",
 	HelpFormBase:      "enter start · tab/↑↓ field (description, advanced settings) · ctrl+s start · esc back",
 	HelpFormModel:     "←→ choose · enter start · tab/↑↓ field · esc back",
@@ -235,6 +239,8 @@ var en = Strings{
 	ErrEmptyQuestion:  "empty question",
 	ErrPRRepoF:        "this pull request is in %s, but origin here is %s; run deez-review inside a clone of %s",
 	ErrPRFetchF:       "could not fetch pull request #%d from origin: %v",
+	ErrPRCloneF:       "no clone of %s found, and cloning it failed: %v. Check access (gh auth login) or pass the folder of a clone",
+	PlaceholderRepoPR: "optional for a PR link: found or cloned automatically",
 
 	CLIStartingF: "Reviewing %s → %s with %s, model %s (id %s)...\n",
 
@@ -304,6 +310,7 @@ var ru = Strings{
 	ModelFromAgent:    "из агента",
 	ModelDefault:      "по умолчанию",
 	FormBusy:          "проверяю ветки и запускаю ревью…",
+	FormBusyPR:        "ищу или клонирую репозиторий, получаю PR…",
 	HelpForm:          "tab/↑↓ поле · enter дальше · ctrl+s запустить · esc назад",
 	HelpFormBase:      "enter запустить · tab/↑↓ поле (описание, дополнительно) · ctrl+s запустить · esc назад",
 	HelpFormModel:     "←→ выбрать · enter запустить · tab/↑↓ поле · esc назад",
@@ -357,6 +364,8 @@ var ru = Strings{
 	ErrEmptyQuestion:  "пустой вопрос",
 	ErrPRRepoF:        "этот pull request в %s, а origin здесь — %s; запустите deez-review в клоне %s",
 	ErrPRFetchF:       "не удалось получить pull request #%d из origin: %v",
+	ErrPRCloneF:       "клон %s не найден, а склонировать не удалось: %v. Проверьте доступ (gh auth login) или укажите папку с клоном",
+	PlaceholderRepoPR: "для ссылки на PR необязательно: найдётся или склонируется сам",
 
 	CLIStartingF: "Ревью %s → %s через %s, модель %s (id %s)...\n",
 
@@ -426,6 +435,7 @@ var nl = Strings{
 	ModelFromAgent:    "van de agent",
 	ModelDefault:      "standaard",
 	FormBusy:          "branches controleren en de review starten…",
+	FormBusyPR:        "repository zoeken of klonen, PR ophalen…",
 	HelpForm:          "tab/↑↓ veld · enter volgende · ctrl+s starten · esc terug",
 	HelpFormBase:      "enter starten · tab/↑↓ veld (omschrijving, geavanceerd) · ctrl+s starten · esc terug",
 	HelpFormModel:     "←→ kiezen · enter starten · tab/↑↓ veld · esc terug",
@@ -479,6 +489,8 @@ var nl = Strings{
 	ErrEmptyQuestion:  "lege vraag",
 	ErrPRRepoF:        "deze pull request staat in %s, maar origin is hier %s; start deez-review in een clone van %s",
 	ErrPRFetchF:       "kon pull request #%d niet ophalen van origin: %v",
+	ErrPRCloneF:       "geen clone van %s gevonden en klonen mislukte: %v. Controleer de toegang (gh auth login) of geef de map van een clone op",
+	PlaceholderRepoPR: "optioneel bij een PR-link: wordt gevonden of gekloond",
 
 	CLIStartingF: "Review van %s → %s met %s, model %s (id %s)...\n",
 
@@ -542,7 +554,10 @@ func (s *Strings) Error(err error) string {
 	}
 	var repoErr *runner.PRRepoError
 	var fetchErr *runner.PRFetchError
+	var cloneErr *runner.PRCloneError
 	switch {
+	case errors.As(err, &cloneErr):
+		return fmt.Sprintf(s.ErrPRCloneF, cloneErr.Repo, cloneErr.Err)
 	case errors.As(err, &repoErr):
 		return fmt.Sprintf(s.ErrPRRepoF, repoErr.PR, repoErr.Remote, repoErr.PR)
 	case errors.As(err, &fetchErr):

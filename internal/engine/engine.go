@@ -33,6 +33,10 @@ type Request struct {
 	Instructions string
 	Model        string // "" keeps the default model
 	Prompt       string
+	// Untrusted means Dir is a repository the user did not clone (a PR's
+	// repository deez-review cloned): its project settings and hooks must
+	// not be loaded.
+	Untrusted bool
 }
 
 // Result is the answer and the session it belongs to.

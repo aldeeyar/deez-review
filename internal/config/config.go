@@ -32,6 +32,10 @@ type Config struct {
 	MultiAgent string       `json:"multi_agent"`
 	Claude     EngineConfig `json:"claude"`
 	Codex      EngineConfig `json:"codex"`
+	// RepoDirs are folders searched (3 levels deep) for a clone of a pull
+	// request's repository, e.g. ["~/go/src"]. Folders of earlier reviews
+	// are always searched; without a clone, it is cloned.
+	RepoDirs []string `json:"repo_dirs,omitempty"`
 }
 
 // EngineConfig are one engine's settings.
