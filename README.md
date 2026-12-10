@@ -99,8 +99,9 @@ If the [GitHub CLI](https://cli.github.com) (`gh`) is installed and logged in, t
 | Screen | Keys |
 |---|---|
 | List | Reviews are cards, repositories are listed on the left (the one you started in is selected). `←↓↑→` or `h j k l` move between cards; `←`/`h` from the first column goes to the repositories, where `↑↓`/`j k` filter the cards and `→`/`l`/`enter` go back; `tab` switches between them; `[` `]` change the repository (also when the terminal is too narrow for the list) · `enter` open · `n` new review (in the selected repository) · `d` delete (stops a running review) · `s` settings · `r` refresh · `q` quit |
-| Settings | `tab`/`↑↓` move between fields · `←→` choose engine, language, strategy or model · on "Agents": `←→` cursor, `space` check, `enter` on "custom…" types a name · `enter`/`ctrl+s` save · `esc` back |
-| New review | `tab`/`↑↓` move between fields · `←→` choose the model · `enter` on base or model starts · `ctrl+s` start · `esc` back |
+| Settings | `tab`/`↑↓` move between fields · `←→` choose engine, language, strategy or model · `enter`/`space` on "Agents" opens the agent list · `enter`/`ctrl+s` save · `esc` back |
+| Agent list | `↑↓`/`j k` move · `space` check (none = built-in) · `/` filter by name · `enter` done (on "custom…": type a name) · `esc` cancel |
+| New review | `tab`/`↑↓` move between fields · `enter` on base starts · `ctrl+s` start · `esc` back. "Advanced settings" (`enter`/`space` to show) sets the engine, report language, agents, strategy and model of this review only; they start from the settings, which stay unchanged |
 | Review | `enter` ask · `alt+enter` new line · `tab` switch between input and text · `pgup`/`pgdn` scroll · `esc` back |
 
 The optional **task description** (for example the ticket text) is passed to the reviewer, which then also checks that the change does what the task asks.
@@ -178,7 +179,7 @@ Check **auto** in the settings (`"agents": ["auto"]`) to let deez-review pick re
 
 ### Several agents
 
-Check several agents in the settings (`s`, "Agents", `space`) and choose how they work together ("Several agents", `multi_agent`):
+Check several agents in the settings (`s`, "Agents", `enter`, then `space` on each) or for one review in the new review form ("Advanced settings") and choose how they work together ("Several agents", `multi_agent`):
 
 - `merge`: one reviewer follows all of their instructions; one run, one report.
 - `parallel`: each agent reviews on its own at the same time; the report has a section per agent. If one fails, its section shows the error. The first follow-up question starts a new session that knows the whole report.

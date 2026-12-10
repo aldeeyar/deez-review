@@ -238,26 +238,36 @@ func TestFormModelChoice(t *testing.T) {
 	send(m, listMsg{reviews: reviews})
 
 	send(m, key("n"))
-	if got := m.form.choices[m.form.model]; got != "sonnet" {
+	if got := m.form.opts.models.value(); got != "sonnet" {
 		t.Fatalf("form model = %q, want last used sonnet", got)
 	}
 
-	m.form.focus = fieldModel
+	focusOption(m, setModel)
 	send(m, tea.KeyMsg{Type: tea.KeyRight})
-	if got := m.form.choices[m.form.model]; got != "haiku" {
+	if got := m.form.opts.models.value(); got != "haiku" {
 		t.Fatalf("after → model = %q, want haiku", got)
 	}
 	send(m, tea.KeyMsg{Type: tea.KeyLeft}, tea.KeyMsg{Type: tea.KeyLeft}, tea.KeyMsg{Type: tea.KeyLeft})
-	if got := m.form.choices[m.form.model]; got != "" {
+	if got := m.form.opts.models.value(); got != "" {
 		t.Fatalf("after ←←← model = %q, want agent default", got)
 	}
 	send(m, tea.KeyMsg{Type: tea.KeyLeft}) // wraps around
-	if got := m.form.choices[m.form.model]; got != modelChoices[len(modelChoices)-1] {
+	if got := m.form.opts.models.value(); got != customChoice {
 		t.Fatalf("wrap-around model = %q", got)
 	}
 	if !strings.Contains(ansi.Strip(m.View()), "из агента") {
 		t.Fatal("form must show the agent-default choice")
 	}
+}
+
+// focusOption shows the advanced fields and focuses option i of them.
+func focusOption(m *Model, i int) {
+	m.form.focus = fieldAdvanced
+	if !m.form.advanced {
+		send(m, key("enter"))
+	}
+	m.form.focus = fieldOptions + i
+	m.form.focusCmd()
 }
 
 func TestFormKeysAndSubmittedModel(t *testing.T) {
@@ -273,12 +283,26 @@ func TestFormKeysAndSubmittedModel(t *testing.T) {
 	if got := m.form.inputs[fieldBranch].Value(); got != "hl x" {
 		t.Fatalf("branch = %q: h/l/space must type in text fields", got)
 	}
-	if m.form.model != 0 {
+	if m.form.opts.models.idx != 0 {
 		t.Fatal("typing in a text field changed the model")
 	}
 
-	send(m, key("tab"), key("tab")) // → base → model
-	if m.form.focus != fieldModel {
+	send(m, key("tab"), key("tab"), key("tab")) // → base → description → advanced
+	if m.form.focus != fieldAdvanced || m.form.advanced {
+		t.Fatalf("focus = %d, want the hidden advanced settings", m.form.focus)
+	}
+	send(m, key("tab")) // hidden: wraps to the repo
+	if m.form.focus != fieldRepo {
+		t.Fatalf("focus = %d, want repo", m.form.focus)
+	}
+	send(m, key("shift+tab"), key(" ")) // back to advanced, show
+	if !m.form.advanced {
+		t.Fatal("space must show the advanced settings")
+	}
+	for range setModel + 1 {
+		send(m, key("tab"))
+	}
+	if m.form.focus != fieldOptions+setModel {
 		t.Fatalf("focus = %d, want model", m.form.focus)
 	}
 	send(m, key("l"), key("l")) // "" → opus → sonnet
@@ -288,15 +312,16 @@ func TestFormKeysAndSubmittedModel(t *testing.T) {
 }
 
 func TestFormKeepsCustomLastModel(t *testing.T) {
-	f := newForm(i18n.For("en"), "", "claude", "claude-opus-4-1")
+	cfg := config.Config{Engine: "claude"}
+	f := newForm(i18n.For("en"), "", cfg, "claude-opus-4-1")
 	if got := f.input().Model; got != "claude-opus-4-1" {
 		t.Fatalf("model = %q, want the custom last-used model", got)
 	}
-	f = newForm(i18n.For("en"), "", "claude", "")
+	f = newForm(i18n.For("en"), "", cfg, "")
 	if got := f.input().Model; got != "" {
 		t.Fatalf("model = %q, want agent default", got)
 	}
-	if len(f.choices) != len(modelChoices) {
+	if len(f.opts.models.choices) != len(modelChoices)+1 { // and custom…
 		t.Fatal("standard choices must not get extra entries")
 	}
 }
@@ -368,8 +393,8 @@ func TestSettingsSaveAndApply(t *testing.T) {
 	// Engine → codex; the model field now shows codex's (empty) model,
 	// and claude's opus is kept.
 	send(m, tea.KeyMsg{Type: tea.KeyRight})
-	if m.set.engineName() != "codex" || m.set.models.value() != "" || len(m.set.agents.checked) != 0 {
-		t.Fatalf("engine %q agents %q model %q", m.set.engineName(), m.set.agents.checked, m.set.models.value())
+	if m.set.engineName() != "codex" || m.set.models.value() != "" || len(m.set.agents) != 0 {
+		t.Fatalf("engine %q agents %q model %q", m.set.engineName(), m.set.agents, m.set.models.value())
 	}
 	if !strings.Contains(ansi.Strip(m.View()), "Codex has no agents") {
 		t.Fatal("codex agent note missing")
@@ -379,11 +404,18 @@ func TestSettingsSaveAndApply(t *testing.T) {
 	send(m, tea.KeyMsg{Type: tea.KeyLeft}, tea.KeyMsg{Type: tea.KeyRight}) // reload codex choices with the stubs
 	send(m, key("down"), tea.KeyMsg{Type: tea.KeyRight})                   // language → ru
 	right := tea.KeyMsg{Type: tea.KeyRight}
-	send(m, key("down"), right, key(" "), right, key(" ")) // agents: skip auto, check code-reviewer and strict
-	send(m, key("down"), right)                            // strategy: merge → parallel
-	send(m, key("down"), right, right)                     // model: default → gpt-a → gpt-x
+	send(m, key("down"), key("enter"), key("j"), key(" "), key("j"), key(" ")) // agents: skip auto, check code-reviewer and strict
 	view := ansi.Strip(m.View())
-	for _, want := range []string{"gpt-a", "[x] code-reviewer", "[x] strict", "code-reviewer + strict"} {
+	for _, want := range []string{"[x] code-reviewer", "[x] strict"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("agent picker lacks %q:\n%s", want, view)
+		}
+	}
+	send(m, key("enter"))
+	send(m, key("down"), right)        // strategy: merge → parallel
+	send(m, key("down"), right, right) // model: default → gpt-a → gpt-x
+	view = ansi.Strip(m.View())
+	for _, want := range []string{"gpt-a", "code-reviewer + strict"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("settings lack %q:\n%s", want, view)
 		}
@@ -465,12 +497,19 @@ func TestSettingsModelSelectorKeepsCustomAndPerEngine(t *testing.T) {
 
 func TestSettingsKeepsUnlistedAgent(t *testing.T) {
 	m, _ := newTestModel(t)
+	m.s = i18n.For("en")
 	stubAgents(t, "code-reviewer")
 	m.settings.Saved = config.Config{Language: "en", Engine: "claude", Claude: config.EngineConfig{Agents: []string{"plug:rev"}}}
 	send(m, tea.WindowSizeMsg{Width: 160, Height: 40}, key("s"))
-	if !slices.Contains(m.set.agents.options, "plug:rev") || !slices.Equal(m.set.agents.checked, []string{"plug:rev"}) {
-		t.Fatalf("plugin agent not kept: %q of %q", m.set.agents.checked, m.set.agents.options)
+	m.set.focus = setAgents
+	send(m, key("enter"))
+	if !slices.Contains(m.set.pick.options, "plug:rev") || m.set.pick.current() != "plug:rev" {
+		t.Fatalf("plugin agent not offered: %q", m.set.pick.options)
 	}
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "[x] plug:rev") || !strings.Contains(view, "plugin") {
+		t.Fatalf("picker:\n%s", view)
+	}
+	send(m, key("esc"))
 	if cfg := m.set.config(m.settings.Saved); !slices.Equal(cfg.Claude.Agents, []string{"plug:rev"}) {
 		t.Fatalf("saved agents %q", cfg.Claude.Agents)
 	}
@@ -483,26 +522,35 @@ func TestSettingsCustomValue(t *testing.T) {
 	m.settings.Save = func(c config.Config) error { saved = c; return nil }
 	send(m, tea.WindowSizeMsg{Width: 160, Height: 40}, key("s"))
 	m.set.focus = setAgents
-	send(m, tea.KeyMsg{Type: tea.KeyLeft}) // first option → wraps to custom…
-	if !strings.Contains(ansi.Strip(m.View()), "custom…") || m.set.agents.current() != customChoice {
+	send(m, key("enter"), key("G")) // the picker, on custom…
+	if !strings.Contains(ansi.Strip(m.View()), "custom…") || m.set.pick.current() != customChoice {
 		t.Fatal("custom option missing")
 	}
-	send(m, key("enter")) // opens the input instead of saving
-	if !m.set.editing || m.screen != screenSettings {
+	send(m, key("enter")) // types a name instead of closing
+	if !m.set.pick.typing || !m.set.pick.active {
 		t.Fatal("enter on custom… must open the input")
 	}
 	for _, r := range "plug:rev" {
 		send(m, key(string(r)))
 	}
 	send(m, key("enter"))
-	if m.set.editing || !slices.Equal(m.set.agents.checked, []string{"plug:rev"}) || m.set.agents.current() != "plug:rev" {
-		t.Fatalf("custom agent not checked: %q", m.set.agents.checked)
+	if m.set.pick.typing || !slices.Equal(m.set.pick.checked, []string{"plug:rev"}) || m.set.pick.current() != "plug:rev" {
+		t.Fatalf("custom agent not checked: %q", m.set.pick.checked)
 	}
 	send(m, key(" ")) // unchecks it again
-	if len(m.set.agents.checked) != 0 {
-		t.Fatalf("space must uncheck: %q", m.set.agents.checked)
+	if len(m.set.pick.checked) != 0 {
+		t.Fatalf("space must uncheck: %q", m.set.pick.checked)
 	}
-	send(m, key(" "))
+	send(m, key(" "), key("enter"))
+	if m.set.pick.active || !slices.Equal(m.set.agents, []string{"plug:rev"}) {
+		t.Fatalf("enter must take the choice: %q", m.set.agents)
+	}
+
+	// Esc in the picker drops its changes.
+	send(m, key("enter"), key(" "), key("esc"))
+	if m.set.pick.active || m.screen != screenSettings || !slices.Equal(m.set.agents, []string{"plug:rev"}) {
+		t.Fatalf("esc must cancel the picker only: %q", m.set.agents)
+	}
 
 	// Esc while typing cancels only the input.
 	m.set.focus = setModel
@@ -525,22 +573,105 @@ func TestSettingsAutoIsExclusive(t *testing.T) {
 	m.settings.Save = func(c config.Config) error { saved = c; return nil }
 	send(m, tea.WindowSizeMsg{Width: 160, Height: 40}, key("s"))
 	m.set.focus = setAgents
-	right := tea.KeyMsg{Type: tea.KeyRight}
-	send(m, right, key(" "), right, key(" "))                                       // code-reviewer, strict
-	send(m, tea.KeyMsg{Type: tea.KeyLeft}, tea.KeyMsg{Type: tea.KeyLeft}, key(" ")) // auto
-	if !slices.Equal(m.set.agents.checked, []string{"auto"}) {
-		t.Fatalf("auto must uncheck the rest: %q", m.set.agents.checked)
+	send(m, key(" "))                               // space opens the picker too
+	send(m, key("j"), key(" "), key("j"), key(" ")) // code-reviewer, strict
+	send(m, key("g"), key(" "))                     // auto
+	if !slices.Equal(m.set.pick.checked, []string{"auto"}) {
+		t.Fatalf("auto must uncheck the rest: %q", m.set.pick.checked)
 	}
 	if !strings.Contains(ansi.Strip(m.View()), "[x] auto (by changed files)") {
 		t.Fatal("auto not shown as checked")
 	}
-	send(m, right, key(" ")) // code-reviewer unchecks auto
-	if !slices.Equal(m.set.agents.checked, []string{"code-reviewer"}) {
-		t.Fatalf("another agent must uncheck auto: %q", m.set.agents.checked)
+	send(m, key("j"), key(" ")) // code-reviewer unchecks auto
+	if !slices.Equal(m.set.pick.checked, []string{"code-reviewer"}) {
+		t.Fatalf("another agent must uncheck auto: %q", m.set.pick.checked)
 	}
-	send(m, tea.KeyMsg{Type: tea.KeyLeft}, key(" "), key("ctrl+s"))
+	send(m, key("k"), key(" "), key("enter"), key("ctrl+s"))
 	if !slices.Equal(saved.Claude.Agents, []string{"auto"}) {
 		t.Fatalf("saved %q", saved.Claude.Agents)
+	}
+}
+
+func TestAgentPickerFilterAndSources(t *testing.T) {
+	m, _ := newTestModel(t)
+	m.s = i18n.For("en")
+	stubAgents(t, "ecc-go-reviewer", "code-reviewer", "strict")
+	send(m, tea.WindowSizeMsg{Width: 100, Height: 30}, key("s"))
+	m.set.focus = setAgents
+	send(m, key("enter"))
+	view := ansi.Strip(m.View())
+	for _, want := range []string{"╭", "bundled · go", "~/.claude", "/ filter"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("picker lacks %q:\n%s", want, view)
+		}
+	}
+	if got := lipgloss.Height(m.View()); got > 30 {
+		t.Fatalf("picker screen is %d lines", got)
+	}
+
+	send(m, key("/"), key("s"), key("t"), key("r")) // j/k/space type while filtering
+	if got := m.set.pick.shown(); !slices.Equal(got, []string{"strict", customChoice}) {
+		t.Fatalf("filtered %q", got)
+	}
+	send(m, key("enter"), key(" ")) // stop filtering, check strict
+	if !slices.Equal(m.set.pick.checked, []string{"strict"}) {
+		t.Fatalf("checked %q", m.set.pick.checked)
+	}
+	send(m, key("/"), key("z"), key("z"))
+	if !strings.Contains(ansi.Strip(m.View()), "nothing found") {
+		t.Fatal("no-match note missing")
+	}
+	send(m, key("esc")) // clears the filter, keeps the picker
+	if !m.set.pick.active || len(m.set.pick.shown()) != 5 {
+		t.Fatalf("esc must clear the filter: %q", m.set.pick.shown())
+	}
+}
+
+func TestFormAdvancedOptionsApplyToThisReviewOnly(t *testing.T) {
+	m, _ := newTestModel(t)
+	m.s = i18n.For("en")
+	stubAgents(t, "code-reviewer", "strict")
+	cfg := config.Config{Language: "en", Engine: "claude", MultiAgent: "merge", Claude: config.EngineConfig{Agents: []string{"code-reviewer"}, Model: "haiku"}}
+	m.settings.Saved, m.settings.Config = cfg, cfg
+	send(m, tea.WindowSizeMsg{Width: 120, Height: 30})
+	m.openForm()
+
+	view := ansi.Strip(m.View())
+	if !strings.Contains(view, "▸ Advanced settings") || !strings.Contains(view, "claude · haiku · en · code-reviewer") {
+		t.Fatalf("hidden advanced settings must show a summary:\n%s", view)
+	}
+	if in := m.form.input(); !in.SetAgents || !slices.Equal(in.Agents, []string{"code-reviewer"}) || in.Model != "haiku" || in.Language != "English" {
+		t.Fatalf("defaults %+v", in)
+	}
+
+	focusOption(m, setAgents)
+	send(m, key("enter"), key("g"), key(" "), key("enter")) // auto
+	focusOption(m, setStrategy)
+	send(m, key("l"))
+	focusOption(m, setLanguage)
+	send(m, key("l"))
+	view = ansi.Strip(m.View())
+	for _, want := range []string{"▾ Advanced settings", "Report language", "auto (by changed files)"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("form lacks %q:\n%s", want, view)
+		}
+	}
+	if got := lipgloss.Height(m.View()); got > 30 {
+		t.Fatalf("form is %d lines on a 30-line screen:\n%s", got, view)
+	}
+	in := m.form.input()
+	if !slices.Equal(in.Agents, []string{"auto"}) || in.Strategy != "parallel" || in.Language != i18n.For("ru").ReportLanguage || in.Engine != "claude" {
+		t.Fatalf("input %+v", in)
+	}
+	if !reflect.DeepEqual(m.settings.Saved, cfg) || !reflect.DeepEqual(m.settings.Config, cfg) {
+		t.Fatal("the form must not change the settings")
+	}
+
+	// Another engine gets its own agents and models.
+	focusOption(m, setEngine)
+	send(m, key("l"))
+	if in := m.form.input(); in.Engine != "codex" || len(in.Agents) != 0 || in.Model != "" {
+		t.Fatalf("codex input %+v", in)
 	}
 }
 
@@ -713,6 +844,18 @@ func TestListSidebarScrollsAndWideTitles(t *testing.T) {
 	for _, line := range strings.Split(m.View(), "\n") {
 		if w := lipgloss.Width(line); w > 100 {
 			t.Fatalf("line %d cells wide: %q", w, ansi.Strip(line))
+		}
+	}
+}
+
+func TestOverlayKeepsWideLinesInWidth(t *testing.T) {
+	bg := strings.Repeat("界", 10) // 20 cells
+	for x := range 4 {
+		fg := strings.Repeat("x", 3+x)
+		for _, line := range strings.Split(overlay(bg, fg, 20, 1), "\n") {
+			if w := ansi.StringWidth(line); w > 20 {
+				t.Fatalf("box %d wide: line is %d cells: %q", len(fg), w, line)
+			}
 		}
 	}
 }

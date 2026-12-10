@@ -58,6 +58,10 @@ type Strings struct {
 	HelpForm          string
 	HelpFormBase      string
 	HelpFormModel     string
+	FieldAdvanced     string
+	FieldReportLang   string
+	HelpFormAdvanced  string
+	HelpFormAgents    string
 	HelpFormDesc      string
 
 	// Settings screen.
@@ -74,6 +78,12 @@ type Strings struct {
 	HelpSettings       string
 	AgentBuiltinLabel  string
 	AgentAutoLabel     string
+	AgentBundled       string
+	AgentChooseHint    string
+	AgentFilterHint    string
+	AgentNoMatch       string
+	HelpAgentPicker    string
+	HelpAgentFilter    string
 	CustomChoice       string
 	HelpSettingsInput  string
 	SettingsSavedF     string
@@ -173,8 +183,12 @@ var en = Strings{
 	ModelDefault:      "default",
 	FormBusy:          "checking branches and starting the review…",
 	HelpForm:          "tab/↑↓ field · enter next · ctrl+s start · esc back",
-	HelpFormBase:      "enter start · tab/↑↓ field (model, description) · ctrl+s start · esc back",
-	HelpFormModel:     "←→ choose model · enter start · tab/↑↓ field · esc back",
+	HelpFormBase:      "enter start · tab/↑↓ field (description, advanced settings) · ctrl+s start · esc back",
+	HelpFormModel:     "←→ choose · enter start · tab/↑↓ field · esc back",
+	FieldAdvanced:     "Advanced settings",
+	FieldReportLang:   "Report language",
+	HelpFormAdvanced:  "enter/space show or hide · tab/↑↓ field · ctrl+s start · esc back",
+	HelpFormAgents:    "enter/space choose agents · tab/↑↓ field · ctrl+s start · esc back",
 	HelpFormDesc:      "tab/shift+tab field · ctrl+s start · esc back",
 
 	SettingsTitle:      "Settings",
@@ -185,11 +199,17 @@ var en = Strings{
 	StrategyMerge:      "merge into one reviewer",
 	StrategyParallel:   "each on its own, one report",
 	StrategyOneAgent:   "(matters with 2+ agents)",
-	HelpSettingsAgents: "←→ move · space check/uncheck (nothing checked = built-in) · enter on custom… types a name · tab/↑↓ field · ctrl+s save · esc back",
+	HelpSettingsAgents: "enter/space choose agents · tab/↑↓ field · ctrl+s save · esc back",
 	AgentCodexNote:     "Codex has no agents: it follows the chosen agents' instructions (plugin agents don't work)",
 	HelpSettings:       "←→ choose · tab/↑↓ field · enter/ctrl+s save · esc back",
 	AgentBuiltinLabel:  "built-in",
 	AgentAutoLabel:     "auto (by changed files)",
+	AgentBundled:       "bundled",
+	AgentChooseHint:    "enter — choose",
+	AgentFilterHint:    "/ filter",
+	AgentNoMatch:       "nothing found",
+	HelpAgentPicker:    "↑↓/jk move · space check (none = built-in) · / filter · enter done · esc cancel",
+	HelpAgentFilter:    "type to filter · ↑↓ move · enter done · esc clear",
 	CustomChoice:       "custom…",
 	HelpSettingsInput:  "type a name (e.g. plugin:agent or a full model name) · enter ok · esc cancel",
 	SettingsSavedF:     "settings saved to %s",
@@ -285,8 +305,12 @@ var ru = Strings{
 	ModelDefault:      "по умолчанию",
 	FormBusy:          "проверяю ветки и запускаю ревью…",
 	HelpForm:          "tab/↑↓ поле · enter дальше · ctrl+s запустить · esc назад",
-	HelpFormBase:      "enter запустить · tab/↑↓ поле (модель, описание) · ctrl+s запустить · esc назад",
-	HelpFormModel:     "←→ выбрать модель · enter запустить · tab/↑↓ поле · esc назад",
+	HelpFormBase:      "enter запустить · tab/↑↓ поле (описание, дополнительно) · ctrl+s запустить · esc назад",
+	HelpFormModel:     "←→ выбрать · enter запустить · tab/↑↓ поле · esc назад",
+	FieldAdvanced:     "Дополнительно",
+	FieldReportLang:   "Язык отчёта",
+	HelpFormAdvanced:  "enter/пробел показать или скрыть · tab/↑↓ поле · ctrl+s запустить · esc назад",
+	HelpFormAgents:    "enter/пробел выбрать агентов · tab/↑↓ поле · ctrl+s запустить · esc назад",
 	HelpFormDesc:      "tab/shift+tab поле · ctrl+s запустить · esc назад",
 
 	SettingsTitle:      "Настройки",
@@ -297,11 +321,17 @@ var ru = Strings{
 	StrategyMerge:      "объединить в одного ревьюера",
 	StrategyParallel:   "каждый отдельно, общий отчёт",
 	StrategyOneAgent:   "(важно при 2+ агентах)",
-	HelpSettingsAgents: "←→ курсор · пробел отметить/снять (ничего не отмечено = встроенный) · enter на «своё…» — ввести имя · tab/↑↓ поле · ctrl+s сохранить · esc назад",
+	HelpSettingsAgents: "enter/пробел выбрать агентов · tab/↑↓ поле · ctrl+s сохранить · esc назад",
 	AgentCodexNote:     "У Codex нет агентов: он следует инструкциям выбранных агентов (агенты плагинов не подходят)",
 	HelpSettings:       "←→ выбрать · tab/↑↓ поле · enter/ctrl+s сохранить · esc назад",
 	AgentBuiltinLabel:  "встроенный",
 	AgentAutoLabel:     "авто (по изменённым файлам)",
+	AgentBundled:       "из комплекта",
+	AgentChooseHint:    "enter — выбрать",
+	AgentFilterHint:    "/ фильтр",
+	AgentNoMatch:       "ничего не найдено",
+	HelpAgentPicker:    "↑↓/jk курсор · пробел отметить (ничего = встроенный) · / фильтр · enter готово · esc отмена",
+	HelpAgentFilter:    "введите текст · ↑↓ курсор · enter готово · esc очистить",
 	CustomChoice:       "своё…",
 	HelpSettingsInput:  "введите имя (например plugin:agent или полное имя модели) · enter ок · esc отмена",
 	SettingsSavedF:     "настройки сохранены в %s",
@@ -397,8 +427,12 @@ var nl = Strings{
 	ModelDefault:      "standaard",
 	FormBusy:          "branches controleren en de review starten…",
 	HelpForm:          "tab/↑↓ veld · enter volgende · ctrl+s starten · esc terug",
-	HelpFormBase:      "enter starten · tab/↑↓ veld (model, omschrijving) · ctrl+s starten · esc terug",
-	HelpFormModel:     "←→ model kiezen · enter starten · tab/↑↓ veld · esc terug",
+	HelpFormBase:      "enter starten · tab/↑↓ veld (omschrijving, geavanceerd) · ctrl+s starten · esc terug",
+	HelpFormModel:     "←→ kiezen · enter starten · tab/↑↓ veld · esc terug",
+	FieldAdvanced:     "Geavanceerde instellingen",
+	FieldReportLang:   "Taal van rapport",
+	HelpFormAdvanced:  "enter/spatie tonen of verbergen · tab/↑↓ veld · ctrl+s starten · esc terug",
+	HelpFormAgents:    "enter/spatie agents kiezen · tab/↑↓ veld · ctrl+s starten · esc terug",
 	HelpFormDesc:      "tab/shift+tab veld · ctrl+s starten · esc terug",
 
 	SettingsTitle:      "Instellingen",
@@ -409,11 +443,17 @@ var nl = Strings{
 	StrategyMerge:      "samenvoegen tot één reviewer",
 	StrategyParallel:   "elk apart, één rapport",
 	StrategyOneAgent:   "(telt bij 2+ agents)",
-	HelpSettingsAgents: "←→ cursor · spatie aan/uit (niets aangevinkt = ingebouwd) · enter op eigen… om een naam te typen · tab/↑↓ veld · ctrl+s opslaan · esc terug",
+	HelpSettingsAgents: "enter/spatie agents kiezen · tab/↑↓ veld · ctrl+s opslaan · esc terug",
 	AgentCodexNote:     "Codex heeft geen agents: het volgt de instructies van de gekozen agents (plugin-agents werken niet)",
 	HelpSettings:       "←→ kiezen · tab/↑↓ veld · enter/ctrl+s opslaan · esc terug",
 	AgentBuiltinLabel:  "ingebouwd",
 	AgentAutoLabel:     "auto (op gewijzigde bestanden)",
+	AgentBundled:       "meegeleverd",
+	AgentChooseHint:    "enter — kiezen",
+	AgentFilterHint:    "/ filter",
+	AgentNoMatch:       "niets gevonden",
+	HelpAgentPicker:    "↑↓/jk cursor · spatie aanvinken (niets = ingebouwd) · / filter · enter klaar · esc annuleren",
+	HelpAgentFilter:    "typ om te filteren · ↑↓ cursor · enter klaar · esc wissen",
 	CustomChoice:       "eigen…",
 	HelpSettingsInput:  "typ een naam (bijv. plugin:agent of een volledige modelnaam) · enter ok · esc annuleren",
 	SettingsSavedF:     "instellingen opgeslagen in %s",

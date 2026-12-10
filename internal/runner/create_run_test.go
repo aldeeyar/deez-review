@@ -79,7 +79,7 @@ func TestCreateChecksAgent(t *testing.T) {
 	repo := repoWithFeature(t)
 	agentErr := errors.New("no such agent")
 	var checkedRepo string
-	r := &Runner{Store: store.New(t.TempDir()), Engines: only(&fakeClaude{}), CheckAgent: func(repo string) error {
+	r := &Runner{Store: store.New(t.TempDir()), Engines: only(&fakeClaude{}), Agents: []string{"ghost"}, CheckAgent: func(repo, _ string, _ []string) error {
 		checkedRepo = repo
 		return agentErr
 	}}
@@ -188,7 +188,7 @@ func TestCodexReview(t *testing.T) {
 		Engine:     engine.Codex,
 		Agents:     []string{"code-reviewer"},
 		Home:       home,
-		CheckAgent: func(string) error { checked = true; return nil },
+		CheckAgent: func(string, string, []string) error { checked = true; return nil },
 	}
 	m, err := r.Create(NewReview{Repo: repo.Dir, Branch: "feat"})
 	if err != nil {
@@ -530,5 +530,63 @@ func TestAutoParallelWithOnePickKeepsSession(t *testing.T) {
 				t.Fatalf("meta %+v, starts %q", got, fake.startCalls)
 			}
 		})
+	}
+}
+
+func TestCreateWithReviewOptions(t *testing.T) {
+	repo := repoWithFeature(t)
+	type check struct {
+		eng   string
+		names []string
+	}
+	var checks []check
+	r := &Runner{
+		Store:          store.New(t.TempDir()),
+		Engines:        map[string]engine.Engine{engine.Claude: &fakeClaude{}, engine.Codex: &fakeClaude{}},
+		Engine:         engine.Claude,
+		Agents:         []string{"configured"},
+		Strategy:       agent.StrategyMerge,
+		ReportLanguage: "Russian",
+		CheckAgent: func(_, eng string, names []string) error {
+			checks = append(checks, check{eng, names})
+			return nil
+		},
+	}
+
+	// The review's own agents, strategy and language win, also for
+	// another engine.
+	m, err := r.Create(NewReview{Repo: repo.Dir, Branch: "feat", Engine: engine.Codex,
+		SetAgents: true, Agents: []string{"a", "b"}, Strategy: agent.StrategyParallel, Language: "Dutch"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(m.Agents, []string{"a", "b"}) || m.Strategy != agent.StrategyParallel || m.Language != "Dutch" || m.Engine != engine.Codex {
+		t.Fatalf("created %+v", m)
+	}
+	if len(checks) != 1 || checks[0].eng != engine.Codex || !slices.Equal(checks[0].names, []string{"a", "b"}) {
+		t.Fatalf("checks %+v", checks)
+	}
+
+	// No agents chosen: the built-in reviewer, nothing to check.
+	checks = nil
+	m, err = r.Create(NewReview{Repo: repo.Dir, Branch: "feat", SetAgents: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Agents) != 0 || m.Strategy != "" || m.Language != "Russian" || len(checks) != 0 {
+		t.Fatalf("built-in: %+v, checks %+v", m, checks)
+	}
+
+	// Without options: the configured ones.
+	m, err = r.Create(NewReview{Repo: repo.Dir, Branch: "feat"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(m.Agents, []string{"configured"}) || len(checks) != 1 {
+		t.Fatalf("configured: %+v, checks %+v", m, checks)
+	}
+
+	if _, err := r.Create(NewReview{Repo: repo.Dir, Branch: "feat", SetAgents: true, Agents: []string{"a", "b"}, Strategy: "vote"}); err == nil {
+		t.Fatal("unknown strategy accepted")
 	}
 }

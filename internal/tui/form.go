@@ -10,7 +10,9 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/aldeeyar/deez-review/internal/agent"
 	"github.com/aldeeyar/deez-review/internal/codex"
+	"github.com/aldeeyar/deez-review/internal/config"
 	"github.com/aldeeyar/deez-review/internal/engine"
 	"github.com/aldeeyar/deez-review/internal/gitx"
 	"github.com/aldeeyar/deez-review/internal/i18n"
@@ -22,13 +24,20 @@ const (
 	fieldRepo = iota
 	fieldBranch
 	fieldBase
-	fieldModel
 	fieldDesc
-	fieldCount
+	fieldAdvanced // shows or hides the fields below
+	// fieldOptions is the first advanced field; they follow in the order
+	// of the settings screen (setEngine … setModel).
+	fieldOptions
+	fieldCount = fieldOptions + setCount
 )
 
-func fieldLabels(s *i18n.Strings) [fieldCount]string {
-	return [fieldCount]string{s.FieldRepo, s.FieldBranch, s.FieldBase, s.FieldModel, s.FieldDesc}
+func fieldLabels(s *i18n.Strings) [fieldDesc + 1]string {
+	return [...]string{s.FieldRepo, s.FieldBranch, s.FieldBase, s.FieldDesc}
+}
+
+func optionLabels(s *i18n.Strings) [setCount]string {
+	return [setCount]string{s.FieldEngine, s.FieldReportLang, s.FieldAgents, s.FieldStrategy, s.FieldModel}
 }
 
 // modelChoices are the Claude models offered in the form; "" keeps the
@@ -58,20 +67,30 @@ func withChoice(choices []string, current string) ([]string, int) {
 }
 
 type formState struct {
-	engine  string
-	inputs  [fieldModel]textinput.Model // text fields: repo, branch, base
-	choices []string                    // modelChoices plus a custom last-used model
-	model   int                         // index into choices
-	desc    textarea.Model
-	focus   int
-	err     string
-	busy    bool
+	inputs   [fieldDesc]textinput.Model // text fields: repo, branch, base
+	desc     textarea.Model
+	advanced bool // the advanced fields are shown
+	// opts are this review's engine, report language, agents, strategy
+	// and model, starting from the settings; they are not saved.
+	opts          settingsState
+	focus         int
+	width, height int
+	err           string
+	busy          bool
 }
 
-// newForm prefills the current repo, its default branch and the model of
-// the last review, so repeated reviews need only a branch name.
-func newForm(s *i18n.Strings, curRepo, eng, lastModel string) formState {
-	f := formState{engine: engine.Or(eng)}
+// newForm prefills the current repo, its default branch and the settings;
+// model, if set, replaces the configured engine's model (the last
+// review's), so repeated reviews need only a branch name.
+func newForm(s *i18n.Strings, curRepo string, cfg config.Config, model string) formState {
+	f := formState{opts: newSettings(cfg)}
+	if model != "" {
+		eng := f.opts.engineName()
+		ch := f.opts.chosen[eng]
+		ch.model = model
+		f.opts.chosen[eng] = ch
+		f.opts.load()
+	}
 	for i := range f.inputs {
 		ti := textinput.New()
 		ti.Prompt = ""
@@ -85,7 +104,6 @@ func newForm(s *i18n.Strings, curRepo, eng, lastModel string) formState {
 		base = gitx.DefaultBase(curRepo)
 	}
 	f.inputs[fieldBase].SetValue(base)
-	f.choices, f.model = withChoice(modelChoicesFor(f.engine), lastModel)
 
 	f.desc = textarea.New()
 	f.desc.Placeholder = s.PlaceholderDesc
@@ -101,12 +119,28 @@ func newForm(s *i18n.Strings, curRepo, eng, lastModel string) formState {
 	return f
 }
 
-func (f *formState) resize(width int) {
+// resize fits the fields to the screen; the description gets the lines
+// the other fields leave (3 to 8).
+func (f *formState) resize(width, height int) {
+	f.width, f.height = width, height
 	w := max(width-22, 20)
 	for i := range f.inputs {
 		f.inputs[i].Width = w
 	}
 	f.desc.SetWidth(w)
+	fixed := 15 // title, text fields, the advanced row, footer
+	if f.advanced {
+		fixed += 7
+	}
+	f.desc.SetHeight(max(min(height-fixed, 8), 3))
+}
+
+// fields is how many fields tab goes through.
+func (f *formState) fields() int {
+	if f.advanced {
+		return fieldCount
+	}
+	return fieldAdvanced + 1
 }
 
 func (f *formState) focusCmd() tea.Cmd {
@@ -114,54 +148,75 @@ func (f *formState) focusCmd() tea.Cmd {
 		f.inputs[i].Blur()
 	}
 	f.desc.Blur()
+	f.opts.focus = f.focus - fieldOptions // -1… when outside the options
 	switch {
 	case f.focus == fieldDesc:
 		return f.desc.Focus()
-	case f.focus < fieldModel:
+	case f.focus < fieldDesc:
 		return f.inputs[f.focus].Focus()
 	}
-	return nil // the model selector has no cursor
+	return nil // the other fields have no cursor
 }
 
 func (m *Model) updateForm(msg tea.Msg) tea.Cmd {
 	f := &m.form
+	switch {
+	case f.opts.pick.active:
+		return f.opts.updatePicker(msg)
+	case f.opts.editing:
+		return f.opts.updateInput(msg)
+	}
 	if key, ok := msg.(tea.KeyMsg); ok {
 		if f.busy {
 			return nil
 		}
-		switch key.String() {
+		k := key.String()
+		option := f.focus >= fieldOptions
+		switch k {
 		case "esc":
 			return m.openList()
 		case "ctrl+s":
 			return m.submitForm()
 		case "tab", "down":
-			if key.String() == "down" && f.focus == fieldDesc {
+			if k == "down" && f.focus == fieldDesc {
 				break // let the textarea move its cursor
 			}
-			f.focus = (f.focus + 1) % fieldCount
+			f.focus = (f.focus + 1) % f.fields()
 			return f.focusCmd()
 		case "shift+tab", "up":
-			if key.String() == "up" && f.focus == fieldDesc {
+			if k == "up" && f.focus == fieldDesc {
 				break
 			}
-			f.focus = (f.focus + fieldCount - 1) % fieldCount
+			f.focus = (f.focus + f.fields() - 1) % f.fields()
 			return f.focusCmd()
-		case "enter":
-			if f.focus != fieldDesc {
-				if f.focus == fieldBase || f.focus == fieldModel {
-					return m.submitForm() // the rest is optional
-				}
+		case "enter", " ":
+			switch {
+			case f.focus == fieldAdvanced:
+				f.advanced = !f.advanced
+				f.resize(f.width, f.height)
+				return nil
+			case option && f.opts.focus == setAgents:
+				f.opts.pick.open(f.opts.agents)
+				return nil
+			case k == "enter" && option && f.opts.onCustom():
+				return f.opts.editCustom()
+			case k == "enter" && (f.focus == fieldBase || option):
+				return m.submitForm() // the rest is optional
+			case k == "enter" && f.focus < fieldBase:
 				f.focus++
 				return f.focusCmd()
 			}
 		}
-		if f.focus == fieldModel {
-			switch key.String() {
+		if option {
+			switch k {
 			case "right", "l", " ":
-				f.model = (f.model + 1) % len(f.choices)
+				f.opts.change(1)
 			case "left", "h":
-				f.model = (f.model + len(f.choices) - 1) % len(f.choices)
+				f.opts.change(-1)
 			}
+			return nil
+		}
+		if f.focus == fieldAdvanced {
 			return nil
 		}
 	}
@@ -170,7 +225,7 @@ func (m *Model) updateForm(msg tea.Msg) tea.Cmd {
 	switch {
 	case f.focus == fieldDesc:
 		f.desc, cmd = f.desc.Update(msg)
-	case f.focus < fieldModel:
+	case f.focus < fieldDesc:
 		f.inputs[f.focus], cmd = f.inputs[f.focus].Update(msg)
 	}
 	return cmd
@@ -178,13 +233,20 @@ func (m *Model) updateForm(msg tea.Msg) tea.Cmd {
 
 // input collects the form values.
 func (f *formState) input() runner.NewReview {
+	f.opts.remember()
+	eng := f.opts.engineName()
+	ch := f.opts.chosen[eng]
 	return runner.NewReview{
 		Repo:        expandHome(strings.TrimSpace(f.inputs[fieldRepo].Value())),
 		Branch:      f.inputs[fieldBranch].Value(),
 		Base:        f.inputs[fieldBase].Value(),
 		Description: f.desc.Value(),
-		Model:       f.choices[f.model],
-		Engine:      f.engine,
+		Model:       ch.model,
+		Engine:      eng,
+		SetAgents:   true,
+		Agents:      slices.Clone(ch.agents),
+		Strategy:    agent.Strategies[f.opts.strategy],
+		Language:    i18n.For(config.Languages[f.opts.language]).ReportLanguage,
 	}
 }
 
@@ -217,21 +279,36 @@ func (m *Model) submitForm() tea.Cmd {
 func (m *Model) viewForm() string {
 	f := &m.form
 	var b strings.Builder
-	b.WriteString(styleTitle.Render(m.s.FormTitle) + styleDim.Render(" · "+f.engine) + "\n\n")
+	b.WriteString(styleTitle.Render(m.s.FormTitle) + styleDim.Render(" · "+f.opts.engineName()) + "\n\n")
 	labels := fieldLabels(m.s)
-	for i := range fieldCount {
-		label := labels[i]
+	label := func(i int, text string) string {
 		if i == f.focus {
-			label = styleSelected.Render(label)
+			text = styleSelected.Render(text)
 		}
-		b.WriteString(styleLabel.Render(label) + "  ")
-		switch i {
-		case fieldDesc:
-			b.WriteString("\n" + f.desc.View() + "\n")
-		case fieldModel:
-			b.WriteString(m.viewModelChoices() + "\n\n")
-		default:
-			b.WriteString(f.inputs[i].View() + "\n\n")
+		return styleLabel.Render(text) + "  "
+	}
+	for i := range fieldDesc {
+		b.WriteString(label(i, labels[i]) + f.inputs[i].View() + "\n\n")
+	}
+	b.WriteString(label(fieldDesc, labels[fieldDesc]) + "\n" + f.desc.View() + "\n\n")
+
+	head := "▸ " + m.s.FieldAdvanced
+	if f.advanced {
+		head = "▾ " + m.s.FieldAdvanced
+	}
+	if f.focus == fieldAdvanced {
+		head = styleSelected.Render(head)
+	}
+	if !f.advanced {
+		head += "  " + styleDim.Render(m.optionsSummary())
+	}
+	b.WriteString(truncate(head, m.width) + "\n")
+	if f.advanced {
+		for i, text := range optionLabels(m.s) {
+			b.WriteString(truncate("  "+label(fieldOptions+i, text)+m.viewSetting(&f.opts, i, f.focus == fieldOptions+i), m.width) + "\n")
+		}
+		if f.opts.engineName() == engine.Codex {
+			b.WriteString(styleDim.Render(m.s.AgentCodexNote) + "\n")
 		}
 	}
 	b.WriteString("\n")
@@ -243,37 +320,39 @@ func (m *Model) viewForm() string {
 	default:
 		b.WriteString("\n")
 	}
-	var help string
-	switch f.focus {
-	case fieldBase:
+	help := m.s.HelpForm
+	switch {
+	case f.opts.editing:
+		help = m.s.HelpSettingsInput
+	case f.focus == fieldBase:
 		help = m.s.HelpFormBase
-	case fieldModel:
-		help = m.s.HelpFormModel
-	case fieldDesc:
+	case f.focus == fieldDesc:
 		help = m.s.HelpFormDesc
-	default:
-		help = m.s.HelpForm
+	case f.focus == fieldAdvanced:
+		help = m.s.HelpFormAdvanced
+	case f.opts.focus == setAgents:
+		help = m.s.HelpFormAgents
+	case f.focus >= fieldOptions:
+		help = m.s.HelpFormModel
 	}
-	b.WriteString(styleHelp.Render(help))
+	b.WriteString(styleHelp.Width(max(m.width, 1)).Render(help))
+	if f.opts.pick.active {
+		return overlay(b.String(), m.viewAgentPicker(&f.opts.pick), m.width, m.height)
+	}
 	return b.String()
 }
 
-// viewModelChoices renders all models in a row with the chosen one marked.
-func (m *Model) viewModelChoices() string {
+// optionsSummary is the hidden advanced fields in one line.
+func (m *Model) optionsSummary() string {
 	f := &m.form
-	parts := make([]string, len(f.choices))
-	for i, c := range f.choices {
-		label := m.modelLabel(f.engine, c)
-		switch {
-		case i == f.model && f.focus == fieldModel:
-			parts[i] = styleSelected.Render("‹" + label + "›")
-		case i == f.model:
-			parts[i] = styleTitle.Render(" " + label + " ")
-		default:
-			parts[i] = styleDim.Render(" " + label + " ")
-		}
+	f.opts.remember()
+	eng := f.opts.engineName()
+	ch := f.opts.chosen[eng]
+	parts := []string{eng, m.modelLabel(eng, ch.model), config.Languages[f.opts.language], m.agentsSummary(ch.agents)}
+	if len(ch.agents) > 1 || agent.IsAuto(ch.agents) {
+		parts = append(parts, []string{m.s.StrategyMerge, m.s.StrategyParallel}[f.opts.strategy])
 	}
-	return strings.Join(parts, " ")
+	return strings.Join(parts, " · ")
 }
 
 func expandHome(p string) string {

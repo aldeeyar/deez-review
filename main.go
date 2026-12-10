@@ -236,14 +236,10 @@ func applyConfig(r *runner.Runner, cfg config.Config, env setup.Env) {
 	r.Agents = names
 	r.Strategy = cfg.MultiAgent
 	r.Home = env.Home
-	r.CheckAgent = nil
-	if len(names) == 0 {
-		return
-	}
-	// Codex and merged agents read agent files; a plugin agent has none
-	// and works only alone with Claude.
-	filesOnly := cfg.Engine == engine.Codex || len(names) > 1
-	r.CheckAgent = func(repo string) error {
+	r.CheckAgent = func(repo, eng string, names []string) error {
+		// Codex and merged agents read agent files; a plugin agent has
+		// none and works only alone with Claude.
+		filesOnly := engine.Or(eng) == engine.Codex || len(names) > 1
 		bad, err := agent.Check(names, filesOnly, env.Home, repo)
 		switch {
 		case errors.Is(err, agent.ErrNotFound):

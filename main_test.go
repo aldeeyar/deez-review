@@ -5,7 +5,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aldeeyar/deez-review/internal/config"
+	"github.com/aldeeyar/deez-review/internal/engine"
 	"github.com/aldeeyar/deez-review/internal/i18n"
+	"github.com/aldeeyar/deez-review/internal/runner"
 	"github.com/aldeeyar/deez-review/internal/setup"
 )
 
@@ -120,5 +123,17 @@ func TestBuildVersion(t *testing.T) {
 	version = ""
 	if got := buildVersion(); got == "" {
 		t.Fatal("buildVersion must never be empty")
+	}
+}
+
+func TestApplyConfigChecksTheReviewsEngine(t *testing.T) {
+	r := &runner.Runner{}
+	applyConfig(r, config.Config{Engine: engine.Claude}, setup.Env{Home: t.TempDir()})
+	// A plugin agent works only alone with Claude.
+	if err := r.CheckAgent(t.TempDir(), engine.Claude, []string{"p:a"}); err != nil {
+		t.Fatalf("claude with a plugin agent: %v", err)
+	}
+	if err := r.CheckAgent(t.TempDir(), engine.Codex, []string{"p:a"}); err == nil {
+		t.Fatal("codex picked for one review must reject a plugin agent")
 	}
 }

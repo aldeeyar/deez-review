@@ -71,6 +71,13 @@ type NewReview struct {
 	Description string
 	Model       string // "" = the agent's model
 	Engine      string // "" = Runner.Engine
+	// SetAgents makes Agents this review's agents instead of the
+	// configured ones (none = the built-in reviewer, ["auto"] = picked
+	// from the changed files).
+	SetAgents bool
+	Agents    []string
+	Strategy  string // "" = Runner.Strategy
+	Language  string // language name the report is written in; "" = Runner.ReportLanguage
 }
 
 // Runner runs reviews.
@@ -91,9 +98,9 @@ type Runner struct {
 	Strategy string
 	// Home is the user's home, where ~/.claude/agents is.
 	Home string
-	// CheckAgent, if set, validates Agents for a repository before a
-	// review with Engine is created.
-	CheckAgent func(repo string) error
+	// CheckAgent, if set, validates the agents of a new review with
+	// engine eng in repo before it is created.
+	CheckAgent func(repo, eng string, names []string) error
 }
 
 // Create validates the input and saves a new running review.
@@ -132,19 +139,26 @@ func (r *Runner) Create(in NewReview) (*store.Meta, error) {
 		return nil, err
 	}
 	// The configured agent belongs to the configured engine; another
-	// engine given for this review gets its built-in reviewer.
-	configured := eng == engine.Or(r.Engine)
+	// engine given for this review gets its built-in reviewer, unless
+	// the review names its own agents.
 	var agents []string
 	strategy := ""
-	if configured {
+	switch {
+	case in.SetAgents:
+		agents = slices.Clone(in.Agents)
+	case eng == engine.Or(r.Engine):
 		agents = slices.Clone(r.Agents)
 	}
+	checkNames := slices.Clone(agents)
 	auto := agent.IsAuto(agents)
 	if auto {
 		agents = nil // picked when the review runs, from the changed files
 	}
 	if len(agents) > 1 || auto {
-		strategy = cmp.Or(r.Strategy, agent.StrategyMerge)
+		strategy = cmp.Or(strings.TrimSpace(in.Strategy), r.Strategy, agent.StrategyMerge)
+		if !slices.Contains(agent.Strategies, strategy) {
+			return nil, fmt.Errorf("unknown multi-agent strategy %q", strategy)
+		}
 	}
 	sessionID := ""
 	// Claude takes our session ID. A parallel review has one session per
@@ -152,15 +166,12 @@ func (r *Runner) Create(in NewReview) (*store.Meta, error) {
 	if eng == engine.Claude && (strategy != agent.StrategyParallel || auto) {
 		sessionID = uuid.NewString()
 	}
-	if configured && r.CheckAgent != nil {
-		if err := r.CheckAgent(repo); err != nil {
+	if len(checkNames) > 0 && r.CheckAgent != nil {
+		if err := r.CheckAgent(repo, eng, checkNames); err != nil {
 			return nil, err
 		}
 	}
-	lang := r.ReportLanguage
-	if lang == "" {
-		lang = "English"
-	}
+	lang := cmp.Or(strings.TrimSpace(in.Language), r.ReportLanguage, "English")
 
 	m := &store.Meta{
 		Repo:        repo,

@@ -136,7 +136,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Only the open screen's widgets exist; zero-value ones panic on resize.
 		switch m.screen {
 		case screenForm:
-			m.form.resize(m.width)
+			m.form.resize(m.width, m.height)
 		case screenDetail:
 			m.detail.resize(m)
 		}
@@ -266,8 +266,8 @@ func (m *Model) openForm() tea.Cmd {
 	if m.list.repo != "" {
 		repo = m.list.repo // the repository picked in the sidebar
 	}
-	m.form = newForm(m.s, repo, eng, model)
-	m.form.resize(m.width)
+	m.form = newForm(m.s, repo, m.settings.Config, model)
+	m.form.resize(m.width, m.height)
 	return m.form.focusCmd()
 }
 
