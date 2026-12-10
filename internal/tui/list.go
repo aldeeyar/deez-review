@@ -151,49 +151,60 @@ func gridRows(height int) int { return max(height/cardHeight, 1) }
 // moveCard moves the card cursor in a grid of cols columns. Left from the
 // first column reports leaving the grid (to the sidebar).
 func (l *listState) moveCard(dir string, cols int) (left bool) {
-	n := len(l.visible())
+	l.cursor, left = gridMove(l.cursor, len(l.visible()), cols, dir)
+	return left
+}
+
+// gridMove moves cursor in a grid of n cards, cols per row; left reports
+// a move left out of the first column.
+func gridMove(cursor, n, cols int, dir string) (next int, left bool) {
 	if n == 0 {
-		return dir == "left"
+		return 0, dir == "left"
 	}
 	switch dir {
 	case "left":
-		if l.cursor%cols == 0 {
-			return true
+		if cursor%cols == 0 {
+			return cursor, true
 		}
-		l.cursor--
+		cursor--
 	case "right":
-		if l.cursor%cols < cols-1 && l.cursor+1 < n {
-			l.cursor++
+		if cursor%cols < cols-1 && cursor+1 < n {
+			cursor++
 		}
 	case "up":
-		if l.cursor-cols >= 0 {
-			l.cursor -= cols
+		if cursor-cols >= 0 {
+			cursor -= cols
 		}
 	case "down":
 		switch {
-		case l.cursor+cols < n:
-			l.cursor += cols
-		case l.cursor/cols < (n-1)/cols: // a shorter last row
-			l.cursor = n - 1
+		case cursor+cols < n:
+			cursor += cols
+		case cursor/cols < (n-1)/cols: // a shorter last row
+			cursor = n - 1
 		}
 	case "first":
-		l.cursor = 0
+		cursor = 0
 	case "last":
-		l.cursor = n - 1
+		cursor = n - 1
 	}
-	return false
+	return cursor, false
+}
+
+// gridTop is the first row shown so that cursor's row is visible.
+func gridTop(top, cursor, n, cols, rows int) int {
+	row := cursor / cols
+	switch {
+	case row < top:
+		top = row
+	case row >= top+rows:
+		top = row - rows + 1
+	}
+	return max(min(top, (n-1)/cols-rows+1), 0)
 }
 
 // scroll keeps the cursor's row on screen.
 func (l *listState) scroll(cols, rows int) {
-	row := l.cursor / cols
-	switch {
-	case row < l.top:
-		l.top = row
-	case row >= l.top+rows:
-		l.top = row - rows + 1
-	}
-	l.top = min(l.top, max((len(l.visible())-1)/cols-rows+1, 0))
+	l.top = gridTop(l.top, l.cursor, len(l.visible()), cols, rows)
 }
 
 var moves = map[string]string{

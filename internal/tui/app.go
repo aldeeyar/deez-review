@@ -27,6 +27,7 @@ const (
 	screenForm
 	screenDetail
 	screenSettings
+	screenFindings
 )
 
 // Settings is the configuration the TUI shows and edits.
@@ -53,10 +54,13 @@ type Model struct {
 	asking        map[string]bool // review ID -> question in flight
 	quitPending   bool            // asked to confirm quitting while answers are pending
 
-	list   listState
-	form   formState
-	detail detailState
-	set    settingsState
+	list     listState
+	form     formState
+	detail   detailState
+	findings findingsState
+	// findingsBusy are the reviews whose findings are being taken.
+	findingsBusy map[string]bool
+	set          settingsState
 }
 
 // Run starts the TUI.
@@ -139,6 +143,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.form.resize(m.width, m.height)
 		case screenDetail:
 			m.detail.resize(m)
+		case screenFindings:
+			if m.findings.card && len(m.findings.items) > 0 {
+				m.showCard()
+			}
 		}
 		return m, nil
 
@@ -185,6 +193,21 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case findingsMsg:
+		m.findingsDone(msg)
+		return m, nil
+
+	case fixCheckMsg:
+		m.fixChecked(msg)
+		return m, nil
+
+	case commitDoneMsg:
+		return m, m.commitDone(msg)
+
+	case agentDoneMsg:
+		m.agentDone(msg)
+		return m, nil
+
 	case createdMsg:
 		m.form.busy = false
 		if msg.meta == nil {
@@ -205,6 +228,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.updateDetail(msg)
 	case screenSettings:
 		return m, m.updateSettings(msg)
+	case screenFindings:
+		return m, m.updateFindings(msg)
 	default:
 		return m, m.updateList(msg)
 	}
@@ -225,6 +250,8 @@ func (m *Model) View() string {
 		return m.viewDetail()
 	case screenSettings:
 		return m.viewSettings()
+	case screenFindings:
+		return m.viewFindings()
 	default:
 		return m.viewList()
 	}

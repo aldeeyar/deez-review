@@ -32,11 +32,12 @@ const (
 const startGrace = 30 * time.Second
 
 const (
-	metaFile   = "meta.json"
-	reportFile = "report.md"
-	chatFile   = "chat.jsonl"
-	pidFile    = "pid"
-	logFile    = "worker.log"
+	metaFile     = "meta.json"
+	reportFile   = "report.md"
+	chatFile     = "chat.jsonl"
+	findingsFile = "findings.json"
+	pidFile      = "pid"
+	logFile      = "worker.log"
 )
 
 // ErrNotFound is returned when a review does not exist.
@@ -283,6 +284,46 @@ func (s *Store) Report(id string) (string, error) {
 // WriteReport saves the review text.
 func (s *Store) WriteReport(id, text string) error {
 	return writeAtomic(s.path(id, reportFile), []byte(text))
+}
+
+// Finding is one change a review asks for.
+type Finding struct {
+	Severity string `json:"severity"` // critical, major, minor or nit
+	Title    string `json:"title"`
+	File     string `json:"file,omitempty"` // relative to the repository
+	Line     int    `json:"line,omitempty"`
+	Problem  string `json:"problem"`
+	Fix      string `json:"fix"`
+	// AgentRuns counts the agents started to fix it.
+	AgentRuns int `json:"agent_runs,omitempty"`
+}
+
+// Findings returns the review's findings and whether they were saved.
+func (s *Store) Findings(id string) ([]Finding, bool, error) {
+	b, err := os.ReadFile(s.path(id, findingsFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	var out []Finding
+	if err := json.Unmarshal(b, &out); err != nil {
+		return nil, false, fmt.Errorf("read findings: %w", err)
+	}
+	return out, true, nil
+}
+
+// WriteFindings saves the review's findings.
+func (s *Store) WriteFindings(id string, f []Finding) error {
+	if f == nil {
+		f = []Finding{}
+	}
+	b, err := json.MarshalIndent(f, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeAtomic(s.path(id, findingsFile), b)
 }
 
 // AppendChat adds an entry to the chat log.

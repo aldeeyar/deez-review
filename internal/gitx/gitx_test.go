@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/aldeeyar/deez-review/internal/gitx"
@@ -178,5 +179,101 @@ func TestChangesUnusualPaths(t *testing.T) {
 		if want[c.Path] != c.Lines {
 			t.Errorf("change %+v", c)
 		}
+	}
+}
+
+func TestSwitchStashAndCommit(t *testing.T) {
+	repo := testutil.NewRepo(t)
+	repo.Git("checkout", "-q", "-b", "feat")
+	repo.Commit("f.go", "package f\n")
+	repo.Git("push", "-q", "origin", "feat")
+	repo.Git("checkout", "-q", "main")
+	repo.Git("branch", "-q", "-D", "feat")
+
+	if b, err := gitx.CurrentBranch(repo.Dir); err != nil || b != "main" {
+		t.Fatalf("branch %q, %v", b, err)
+	}
+	if c, err := gitx.Changed(repo.Dir); err != nil || len(c) != 0 {
+		t.Fatalf("clean repo changed: %q %v", c, err)
+	}
+	if err := os.WriteFile(filepath.Join(repo.Dir, "new.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := gitx.Changed(repo.Dir); len(c) != 1 {
+		t.Fatalf("untracked file not listed: %q", c)
+	}
+	if err := gitx.Stash(repo.Dir, "before fixing feat"); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := gitx.Changed(repo.Dir); len(c) != 0 || !strings.Contains(repo.Git("stash", "list"), "before fixing feat") {
+		t.Fatalf("not stashed: %q", c)
+	}
+
+	// A missing local branch is made from origin's.
+	if err := gitx.Switch(repo.Dir, "feat", "origin/feat"); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := gitx.CurrentBranch(repo.Dir); b != "feat" || repo.Git("rev-parse", "HEAD") != repo.Git("rev-parse", "origin/feat") {
+		t.Fatalf("on %q", b)
+	}
+	// An existing one is fast-forwarded to origin's.
+	repo.Git("checkout", "-q", "main")
+	repo.Git("branch", "-q", "-f", "feat", "main")
+	if err := gitx.Switch(repo.Dir, "feat", "origin/feat"); err != nil {
+		t.Fatal(err)
+	}
+	if repo.Git("rev-parse", "HEAD") != repo.Git("rev-parse", "origin/feat") {
+		t.Fatal("existing branch not fast-forwarded")
+	}
+
+	if err := os.WriteFile(filepath.Join(repo.Dir, "f.go"), []byte("package f // fixed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo.Dir, "secret.env"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := gitx.CommitTrackedCmd(repo.Dir, "wip before fixes").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if got := repo.Git("log", "-1", "--format=%s"); got != "wip before fixes" {
+		t.Fatalf("last commit %q", got)
+	}
+	if c, _ := gitx.Changed(repo.Dir); len(c) != 1 || c[0] != "?? secret.env" {
+		t.Fatalf("untracked files must not be committed: %q", c)
+	}
+	if err := gitx.Switch(repo.Dir, "nope", "origin/nope"); err == nil || !strings.Contains(err.Error(), "git switch") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestCheckSwitch(t *testing.T) {
+	repo := testutil.NewRepo(t)
+	repo.Git("checkout", "-q", "-b", "feat")
+	repo.Commit("f.go", "package f\n")
+	repo.Git("push", "-q", "origin", "feat")
+	repo.Git("checkout", "-q", "main")
+
+	if c, err := gitx.CheckSwitch(repo.Dir, "feat", "origin/feat"); err != nil || c.Diverged {
+		t.Fatalf("%+v %v", c, err)
+	}
+	for _, bad := range []string{"origin/feat~1..x", "-x", "nope"} {
+		if _, err := gitx.CheckSwitch(repo.Dir, bad, "origin/"+bad); err == nil {
+			t.Fatalf("%q accepted", bad)
+		}
+	}
+	// Diverged: a local commit, and another on origin.
+	repo.Git("checkout", "-q", "feat")
+	repo.Commit("local.go", "package f\n")
+	repo.Git("checkout", "-q", "main")
+	repo.Commit("other.go", "package f\n")
+	repo.Git("update-ref", "refs/remotes/origin/feat", "HEAD")
+	if c, err := gitx.CheckSwitch(repo.Dir, "feat", "origin/feat"); err != nil || !c.Diverged {
+		t.Fatalf("diverged not seen: %+v %v", c, err)
+	}
+	// Checked out in another worktree.
+	wt := filepath.Join(t.TempDir(), "wt")
+	repo.Git("worktree", "add", "-q", wt, "feat")
+	if _, err := gitx.CheckSwitch(repo.Dir, "feat", "origin/feat"); err == nil || !strings.Contains(err.Error(), "another worktree") {
+		t.Fatalf("err = %v", err)
 	}
 }

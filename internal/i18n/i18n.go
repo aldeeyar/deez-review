@@ -91,19 +91,57 @@ type Strings struct {
 	SettingsSaveErrF   string
 
 	// Review screen.
-	AskPlaceholder   string
-	TaskHeading      string
-	ReviewRunning    string
-	ReviewFailed     string
-	QuestionsHeading string
-	You              string
-	ErrorLabel       string
-	HeaderModelF     string
-	DateFormat       string
-	Answering        string
-	HelpDetail       string
-	HelpDetailAsk    string
-	HelpBack         string
+	AskPlaceholder       string
+	TaskHeading          string
+	ReviewRunning        string
+	ReviewFailed         string
+	QuestionsHeading     string
+	You                  string
+	ErrorLabel           string
+	HeaderModelF         string
+	DateFormat           string
+	Answering            string
+	HelpDetail           string
+	HelpDetailAsk        string
+	FindingsTitle        string
+	FindingsLoading      string
+	FindingsEmpty        string
+	HelpFindings         string
+	HelpFindingCard      string
+	SevCritical          string
+	SevMajor             string
+	SevMinor             string
+	SevNit               string
+	FindingWhere         string
+	FindingProblem       string
+	FindingFix           string
+	FindingPrompt        string
+	FindingAgentRunsF    string
+	CopiedF              string
+	CopyErrF             string
+	FixTitleF            string
+	FixBranchF           string
+	FixSameBranchF       string
+	FixDetached          string
+	FixDirtyF            string
+	HelpFixDirty         string
+	HelpFixClean         string
+	FixCommitPrompt      string
+	HelpFixCommit        string
+	FixStashMsgF         string
+	AgentDoneF           string
+	AgentStashedNote     string
+	AgentErrF            string
+	FixCommitErrF        string
+	AgentStashedBackF    string
+	FixChecking          string
+	HelpFixCancel        string
+	FixDivergedF         string
+	FixClonedNote        string
+	FixUntrackedF        string
+	HelpFixDirtyDetached string
+	HelpFixRetry         string
+	HelpBack             string
 
 	// Errors.
 	ErrNoBranch       string
@@ -219,19 +257,57 @@ var en = Strings{
 	SettingsSavedF:     "settings saved to %s",
 	SettingsSaveErrF:   "could not save settings: %s",
 
-	AskPlaceholder:   "Ask about the review… (enter to send, alt+enter for a new line)",
-	TaskHeading:      "Task description",
-	ReviewRunning:    "_The review is running. You can quit the TUI; it will continue in the background._",
-	ReviewFailed:     "**The review failed:**",
-	QuestionsHeading: "Questions",
-	You:              "You",
-	ErrorLabel:       "Error",
-	HeaderModelF:     "model: %s",
-	DateFormat:       "Jan 2 15:04",
-	Answering:        "answering…",
-	HelpDetail:       "↑↓/pgup/pgdn scroll · esc back",
-	HelpDetailAsk:    "enter ask · tab switch input/text · pgup/pgdn scroll · esc back",
-	HelpBack:         "esc back",
+	AskPlaceholder:       "Ask about the review… (enter to send, alt+enter for a new line)",
+	TaskHeading:          "Task description",
+	ReviewRunning:        "_The review is running. You can quit the TUI; it will continue in the background._",
+	ReviewFailed:         "**The review failed:**",
+	QuestionsHeading:     "Questions",
+	You:                  "You",
+	ErrorLabel:           "Error",
+	HeaderModelF:         "model: %s",
+	DateFormat:           "Jan 2 15:04",
+	Answering:            "answering…",
+	HelpDetail:           "↑↓/pgup/pgdn scroll · f suggestions · esc back",
+	HelpDetailAsk:        "enter ask · tab switch input/text · ctrl+f suggestions · pgup/pgdn scroll · esc back",
+	FindingsTitle:        "Suggestions",
+	FindingsLoading:      "splitting the review into suggestions…",
+	FindingsEmpty:        "The review asks for no changes. R tries again.",
+	HelpFindings:         "←↓↑→/hjkl move · enter open · space pick · c copy prompt · a run agent · R redo · esc back",
+	HelpFindingCard:      "↑↓ scroll · ←→/hl previous/next · c copy prompt · a run agent · esc back",
+	SevCritical:          "critical",
+	SevMajor:             "major",
+	SevMinor:             "minor",
+	SevNit:               "nit",
+	FindingWhere:         "Where",
+	FindingProblem:       "Problem",
+	FindingFix:           "Suggested fix",
+	FindingPrompt:        "Prompt for an agent (c copies it)",
+	FindingAgentRunsF:    "agent ×%d",
+	CopiedF:              "prompt copied to the clipboard (suggestions: %d)",
+	CopyErrF:             "could not copy: %v",
+	FixTitleF:            "Run %s to fix (suggestions: %d)",
+	FixBranchF:           "the branch switches: %s → %s",
+	FixSameBranchF:       "branch %s is already checked out",
+	FixDetached:          "(no branch)",
+	FixDirtyF:            "%d uncommitted changes:",
+	HelpFixDirty:         "s git stash them · c commit them · esc cancel",
+	HelpFixClean:         "enter run · esc cancel",
+	FixCommitPrompt:      "Commit message:",
+	HelpFixCommit:        "enter commit · esc back",
+	FixStashMsgF:         "deez-review: before fixing %s",
+	AgentDoneF:           "agent finished; branch %s is checked out",
+	AgentStashedNote:     "your changes are in git stash (git stash pop)",
+	AgentErrF:            "agent: %v",
+	FixCommitErrF:        "commit failed: %v",
+	AgentStashedBackF:    "your changes are in git stash: git switch %s && git stash pop",
+	FixChecking:          "checking the branch and the folder…",
+	HelpFixCancel:        "esc cancel",
+	FixDivergedF:         "local %[1]s and origin/%[1]s have both moved on: the agent works on your local branch, the review saw origin's",
+	FixClonedNote:        "this repository was cloned by deez-review from a PR link: its code is not yours, so check what the agent does",
+	FixUntrackedF:        "untracked files stay in the folder: %d",
+	HelpFixDirtyDetached: "s git stash them · esc cancel (no commit on a detached HEAD)",
+	HelpFixRetry:         "enter try again · esc cancel",
+	HelpBack:             "esc back",
 
 	ErrNoBranch:       "enter a branch",
 	ErrBranchMissingF: "branch %q not found locally or on origin",
@@ -344,19 +420,57 @@ var ru = Strings{
 	SettingsSavedF:     "настройки сохранены в %s",
 	SettingsSaveErrF:   "не удалось сохранить настройки: %s",
 
-	AskPlaceholder:   "Вопрос по ревью… (enter — отправить, alt+enter — новая строка)",
-	TaskHeading:      "Описание задачи",
-	ReviewRunning:    "_Ревью выполняется. Можно выйти из TUI: оно продолжится в фоне._",
-	ReviewFailed:     "**Ревью завершилось с ошибкой:**",
-	QuestionsHeading: "Вопросы",
-	You:              "Вы",
-	ErrorLabel:       "Ошибка",
-	HeaderModelF:     "модель: %s",
-	DateFormat:       "02.01 15:04",
-	Answering:        "отвечает…",
-	HelpDetail:       "↑↓/pgup/pgdn прокрутка · esc назад",
-	HelpDetailAsk:    "enter спросить · tab фокус ввод/текст · pgup/pgdn прокрутка · esc назад",
-	HelpBack:         "esc назад",
+	AskPlaceholder:       "Вопрос по ревью… (enter — отправить, alt+enter — новая строка)",
+	TaskHeading:          "Описание задачи",
+	ReviewRunning:        "_Ревью выполняется. Можно выйти из TUI: оно продолжится в фоне._",
+	ReviewFailed:         "**Ревью завершилось с ошибкой:**",
+	QuestionsHeading:     "Вопросы",
+	You:                  "Вы",
+	ErrorLabel:           "Ошибка",
+	HeaderModelF:         "модель: %s",
+	DateFormat:           "02.01 15:04",
+	Answering:            "отвечает…",
+	HelpDetail:           "↑↓/pgup/pgdn прокрутка · f предложения · esc назад",
+	HelpDetailAsk:        "enter спросить · tab ввод/текст · ctrl+f предложения · pgup/pgdn прокрутка · esc назад",
+	FindingsTitle:        "Предложения",
+	FindingsLoading:      "разбираю ревью на предложения…",
+	FindingsEmpty:        "Ревью не предлагает изменений. R — попробовать ещё раз.",
+	HelpFindings:         "←↓↑→/hjkl выбор · enter открыть · пробел отметить · c скопировать промпт · a запустить агента · R заново · esc назад",
+	HelpFindingCard:      "↑↓ прокрутка · ←→/hl предыдущее/следующее · c скопировать промпт · a запустить агента · esc назад",
+	SevCritical:          "критично",
+	SevMajor:             "важно",
+	SevMinor:             "мелочь",
+	SevNit:               "придирка",
+	FindingWhere:         "Где",
+	FindingProblem:       "Проблема",
+	FindingFix:           "Что сделать",
+	FindingPrompt:        "Промпт для агента (c — скопировать)",
+	FindingAgentRunsF:    "агент ×%d",
+	CopiedF:              "промпт скопирован в буфер (предложений: %d)",
+	CopyErrF:             "не удалось скопировать: %v",
+	FixTitleF:            "Запустить %s для исправления (предложений: %d)",
+	FixBranchF:           "ветка переключится: %s → %s",
+	FixSameBranchF:       "ветка %s уже открыта",
+	FixDetached:          "(без ветки)",
+	FixDirtyF:            "незакоммиченных изменений: %d",
+	HelpFixDirty:         "s спрятать в git stash · c закоммитить · esc отмена",
+	HelpFixClean:         "enter запустить · esc отмена",
+	FixCommitPrompt:      "Сообщение коммита:",
+	HelpFixCommit:        "enter закоммитить · esc назад",
+	FixStashMsgF:         "deez-review: до исправлений %s",
+	AgentDoneF:           "агент завершён; открыта ветка %s",
+	AgentStashedNote:     "ваши изменения в git stash (git stash pop)",
+	AgentErrF:            "агент: %v",
+	FixCommitErrF:        "коммит не удался: %v",
+	AgentStashedBackF:    "ваши изменения в git stash: git switch %s && git stash pop",
+	FixChecking:          "проверяю ветку и папку…",
+	HelpFixCancel:        "esc отмена",
+	FixDivergedF:         "локальная %[1]s и origin/%[1]s разошлись: агент работает с вашей локальной веткой, а ревью смотрело ветку из origin",
+	FixClonedNote:        "этот репозиторий склонировал deez-review по ссылке на PR: код не ваш, следите за тем, что делает агент",
+	FixUntrackedF:        "неотслеживаемые файлы останутся в папке: %d",
+	HelpFixDirtyDetached: "s спрятать в git stash · esc отмена (без ветки коммит нельзя)",
+	HelpFixRetry:         "enter ещё раз · esc отмена",
+	HelpBack:             "esc назад",
 
 	ErrNoBranch:       "укажите ветку",
 	ErrBranchMissingF: "ветка %q не найдена ни локально, ни в origin",
@@ -469,19 +583,57 @@ var nl = Strings{
 	SettingsSavedF:     "instellingen opgeslagen in %s",
 	SettingsSaveErrF:   "kon de instellingen niet opslaan: %s",
 
-	AskPlaceholder:   "Stel een vraag over de review… (enter om te versturen, alt+enter voor een nieuwe regel)",
-	TaskHeading:      "Taakomschrijving",
-	ReviewRunning:    "_De review loopt. Je kunt de TUI sluiten; hij gaat op de achtergrond door._",
-	ReviewFailed:     "**De review is mislukt:**",
-	QuestionsHeading: "Vragen",
-	You:              "Jij",
-	ErrorLabel:       "Fout",
-	HeaderModelF:     "model: %s",
-	DateFormat:       "02-01 15:04",
-	Answering:        "bezig met antwoorden…",
-	HelpDetail:       "↑↓/pgup/pgdn scrollen · esc terug",
-	HelpDetailAsk:    "enter vragen · tab wissel invoer/tekst · pgup/pgdn scrollen · esc terug",
-	HelpBack:         "esc terug",
+	AskPlaceholder:       "Stel een vraag over de review… (enter om te versturen, alt+enter voor een nieuwe regel)",
+	TaskHeading:          "Taakomschrijving",
+	ReviewRunning:        "_De review loopt. Je kunt de TUI sluiten; hij gaat op de achtergrond door._",
+	ReviewFailed:         "**De review is mislukt:**",
+	QuestionsHeading:     "Vragen",
+	You:                  "Jij",
+	ErrorLabel:           "Fout",
+	HeaderModelF:         "model: %s",
+	DateFormat:           "02-01 15:04",
+	Answering:            "bezig met antwoorden…",
+	HelpDetail:           "↑↓/pgup/pgdn scrollen · f suggesties · esc terug",
+	HelpDetailAsk:        "enter vragen · tab invoer/tekst · ctrl+f suggesties · pgup/pgdn scrollen · esc terug",
+	FindingsTitle:        "Suggesties",
+	FindingsLoading:      "review opsplitsen in suggesties…",
+	FindingsEmpty:        "De review vraagt geen wijzigingen. R probeert opnieuw.",
+	HelpFindings:         "←↓↑→/hjkl kiezen · enter openen · spatie aanvinken · c prompt kopiëren · a agent starten · R opnieuw · esc terug",
+	HelpFindingCard:      "↑↓ scrollen · ←→/hl vorige/volgende · c prompt kopiëren · a agent starten · esc terug",
+	SevCritical:          "kritiek",
+	SevMajor:             "belangrijk",
+	SevMinor:             "klein",
+	SevNit:               "detail",
+	FindingWhere:         "Waar",
+	FindingProblem:       "Probleem",
+	FindingFix:           "Voorgestelde oplossing",
+	FindingPrompt:        "Prompt voor een agent (c kopieert)",
+	FindingAgentRunsF:    "agent ×%d",
+	CopiedF:              "prompt gekopieerd naar het klembord (suggesties: %d)",
+	CopyErrF:             "kopiëren mislukt: %v",
+	FixTitleF:            "%s starten om te verbeteren (suggesties: %d)",
+	FixBranchF:           "de branch wisselt: %s → %s",
+	FixSameBranchF:       "branch %s is al uitgecheckt",
+	FixDetached:          "(geen branch)",
+	FixDirtyF:            "niet-gecommitte wijzigingen: %d",
+	HelpFixDirty:         "s in git stash zetten · c committen · esc annuleren",
+	HelpFixClean:         "enter starten · esc annuleren",
+	FixCommitPrompt:      "Commitbericht:",
+	HelpFixCommit:        "enter committen · esc terug",
+	FixStashMsgF:         "deez-review: voor verbeteringen van %s",
+	AgentDoneF:           "agent klaar; branch %s is uitgecheckt",
+	AgentStashedNote:     "je wijzigingen staan in git stash (git stash pop)",
+	AgentErrF:            "agent: %v",
+	FixCommitErrF:        "commit mislukt: %v",
+	AgentStashedBackF:    "je wijzigingen staan in git stash: git switch %s && git stash pop",
+	FixChecking:          "branch en map controleren…",
+	HelpFixCancel:        "esc annuleren",
+	FixDivergedF:         "lokale %[1]s en origin/%[1]s zijn uit elkaar gegaan: de agent werkt op je lokale branch, de review zag die van origin",
+	FixClonedNote:        "deez-review kloonde deze repository via een PR-link: de code is niet van jou, let op wat de agent doet",
+	FixUntrackedF:        "niet-gevolgde bestanden blijven in de map: %d",
+	HelpFixDirtyDetached: "s in git stash zetten · esc annuleren (geen commit zonder branch)",
+	HelpFixRetry:         "enter opnieuw · esc annuleren",
+	HelpBack:             "esc terug",
 
 	ErrNoBranch:       "vul een branch in",
 	ErrBranchMissingF: "branch %q niet gevonden, lokaal noch op origin",

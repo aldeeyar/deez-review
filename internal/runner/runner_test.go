@@ -22,6 +22,7 @@ type fakeClaude struct {
 	agents      []string // agent name passed on each call
 	instr       []string // instructions passed on each Start
 	untrusted   []bool   // Untrusted of each Start
+	startText   string   // Start's answer ("" = a fixed one)
 }
 
 func (f *fakeClaude) Start(_ context.Context, req engine.Request) (engine.Result, error) {
@@ -38,7 +39,7 @@ func (f *fakeClaude) Start(_ context.Context, req engine.Request) (engine.Result
 	if f.startSID != "" {
 		sid = f.startSID
 	}
-	return engine.Result{Text: "ответ-start", SessionID: sid}, nil
+	return engine.Result{Text: cmpOr(f.startText, "ответ-start"), SessionID: sid}, nil
 }
 
 func (f *fakeClaude) Resume(_ context.Context, req engine.Request) (engine.Result, error) {
@@ -254,4 +255,11 @@ func TestAskFallbackWithoutAgentFileUsesBuiltin(t *testing.T) {
 	if len(f.instr) != 1 || f.instr[0] != "" {
 		t.Fatalf("instructions %q, want built-in (\"\")", f.instr)
 	}
+}
+
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }

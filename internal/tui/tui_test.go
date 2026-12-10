@@ -2,6 +2,9 @@ package tui
 
 import (
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -17,6 +20,7 @@ import (
 	"github.com/aldeeyar/deez-review/internal/i18n"
 	"github.com/aldeeyar/deez-review/internal/runner"
 	"github.com/aldeeyar/deez-review/internal/store"
+	"github.com/aldeeyar/deez-review/internal/testutil"
 )
 
 func newTestModel(t *testing.T) (*Model, *store.Store) {
@@ -871,5 +875,236 @@ func TestFormPRLinkMakesRepositoryOptional(t *testing.T) {
 	}
 	if in := m.form.input(); in.Repo != "" || in.Branch != "https://github.com/acme/app/pull/5" {
 		t.Fatalf("input %+v", in)
+	}
+}
+
+// reviewWithFindings is a finished review of branch feat (on origin only)
+// in a real repository, with saved findings.
+func reviewWithFindings(t *testing.T, st *store.Store) (*store.Meta, *testutil.Repo) {
+	t.Helper()
+	repo := testutil.NewRepo(t)
+	repo.Git("checkout", "-q", "-b", "feat")
+	repo.Commit("f.go", "package f\n")
+	repo.Git("push", "-q", "origin", "feat")
+	repo.Git("checkout", "-q", "main")
+	repo.Git("branch", "-q", "-D", "feat")
+	m := &store.Meta{Repo: repo.Dir, Branch: "feat", Base: "main", Engine: "claude"}
+	if err := st.Create(m); err != nil {
+		t.Fatal(err)
+	}
+	m.Status = store.StatusDone
+	if err := st.Save(m); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WriteReport(m.ID, "report"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WriteFindings(m.ID, []store.Finding{
+		{Severity: "critical", Title: "Nil map write in handler", File: "f.go", Line: 3, Problem: "The map is never made, so the first request panics.", Fix: "make(map[string]int) in New."},
+		{Severity: "nit", Title: "Typo in comment", File: "f.go", Problem: "recieve", Fix: "receive"},
+		{Severity: "major", Title: "Body not closed", File: "c.go", Line: 9, Problem: "leaks connections", Fix: "defer resp.Body.Close()"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return m, repo
+}
+
+func TestFindingsCardsCopyAndOpen(t *testing.T) {
+	m, st := newTestModel(t)
+	m.s = i18n.For("en")
+	meta, _ := reviewWithFindings(t, st)
+	var copied []string
+	orig := copyToClipboard
+	copyToClipboard = func(s string) error { copied = append(copied, s); return nil }
+	t.Cleanup(func() { copyToClipboard = orig })
+
+	send(m, tea.WindowSizeMsg{Width: 130, Height: 30})
+	m.openDetail(meta.ID)
+	send(m, key("tab"), key("f")) // f from the text
+	if m.screen != screenFindings || len(m.findings.items) != 3 || m.findings.loading {
+		t.Fatalf("screen %d, items %d", m.screen, len(m.findings.items))
+	}
+	view := ansi.Strip(m.View())
+	for _, want := range []string{"Suggestions", "● critical", "Nil map write in handler", "f.go:3", "○ nit", "● major", "╭"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("cards lack %q:\n%s", want, view)
+		}
+	}
+	if got := lipgloss.Height(m.View()); got > 30 {
+		t.Fatalf("%d lines", got)
+	}
+
+	send(m, key("c"))
+	if len(copied) != 1 || !strings.Contains(copied[0], "[critical] Nil map write in handler") || strings.Contains(copied[0], "Typo") {
+		t.Fatalf("copied %q", copied)
+	}
+	send(m, key("l"), key(" "), key("l"), key(" "), key("c")) // pick nit and major
+	if len(copied) != 2 || !strings.Contains(copied[1], "these 2 changes") || strings.Contains(copied[1], "Nil map") {
+		t.Fatalf("copied %q", copied[1])
+	}
+	if !strings.Contains(ansi.Strip(m.View()), "copied") {
+		t.Fatal("no copy confirmation")
+	}
+
+	send(m, key("h"), key("enter"))
+	view = ansi.Strip(m.View())
+	for _, want := range []string{"Typo in comment", "Problem", "recieve", "Prompt for an agent", "Do not commit"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("card lacks %q:\n%s", want, view)
+		}
+	}
+	send(m, key("esc"), key("esc"))
+	if m.screen != screenDetail {
+		t.Fatal("esc must go back to the review")
+	}
+}
+
+// sendRun sends msg and then what its command returns, until a step
+// returns nothing (commands that are not batches).
+func sendRun(m *Model, msg tea.Msg) {
+	for msg != nil {
+		_, cmd := m.Update(msg)
+		msg = nil
+		if cmd != nil {
+			msg = cmd()
+		}
+	}
+}
+
+// stubAgentRun runs agents as `true` and records their engine, folder and
+// prompt; git commands handed to the terminal run for real.
+func stubAgentRun(t *testing.T) *[]string {
+	t.Helper()
+	var ran []string
+	origCmd, origExec := agentCommand, execProcess
+	agentCommand = func(eng, dir, prompt string, untrusted bool) *exec.Cmd {
+		ran = append(ran, eng, dir, prompt)
+		return exec.Command("true")
+	}
+	execProcess = func(c *exec.Cmd, fn tea.ExecCallback) tea.Cmd {
+		return func() tea.Msg { return fn(c.Run()) }
+	}
+	t.Cleanup(func() { agentCommand, execProcess = origCmd, origExec })
+	return &ran
+}
+
+func TestFindingsRunAgentStashesAndSwitches(t *testing.T) {
+	m, st := newTestModel(t)
+	m.s = i18n.For("en")
+	meta, repo := reviewWithFindings(t, st)
+	for name, text := range map[string]string{"README.md": "mine\n", "notes.txt": "untracked"} {
+		if err := os.WriteFile(filepath.Join(repo.Dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ran := stubAgentRun(t)
+
+	send(m, tea.WindowSizeMsg{Width: 130, Height: 30})
+	m.openDetail(meta.ID)
+	send(m, key("ctrl+f"))
+	sendRun(m, key("a"))
+	view := ansi.Strip(m.View())
+	for _, want := range []string{"Run claude to fix", "main → feat", "1 uncommitted changes", "README.md", "untracked files stay in the folder: 1", "s git stash"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("confirmation lacks %q:\n%s", want, view)
+		}
+	}
+	send(m, key("enter")) // changes: enter does nothing
+	if m.findings.fix == nil || len(*ran) != 0 {
+		t.Fatal("must not run with uncommitted changes")
+	}
+	sendRun(m, key("s"))
+	if m.findings.fix != nil || len(*ran) != 3 {
+		t.Fatalf("agent not started: %q, msg %q", *ran, m.findings.msg)
+	}
+	if b := repo.Git("rev-parse", "--abbrev-ref", "HEAD"); b != "feat" {
+		t.Fatalf("on %q", b)
+	}
+	if !strings.Contains(repo.Git("stash", "list"), "before fixing feat") {
+		t.Fatal("changes not stashed")
+	}
+	if (*ran)[0] != "claude" || (*ran)[1] != repo.Dir || !strings.Contains((*ran)[2], "Nil map write") {
+		t.Fatalf("agent %q", *ran)
+	}
+	items, _, _ := st.Findings(meta.ID)
+	if items[0].AgentRuns != 1 || items[1].AgentRuns != 0 {
+		t.Fatalf("runs %+v", items)
+	}
+	view = ansi.Strip(m.View())
+	for _, want := range []string{"agent finished", "git switch main && git stash pop", "agent ×1"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("after the agent, view lacks %q:\n%s", want, view)
+		}
+	}
+}
+
+func TestFindingsRunAgentCommitsFirst(t *testing.T) {
+	m, st := newTestModel(t)
+	m.s = i18n.For("en")
+	meta, repo := reviewWithFindings(t, st)
+	if err := os.WriteFile(filepath.Join(repo.Dir, "README.md"), []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ran := stubAgentRun(t)
+
+	send(m, tea.WindowSizeMsg{Width: 130, Height: 30})
+	m.openDetail(meta.ID)
+	send(m, key("ctrl+f"))
+	sendRun(m, key("a"))
+	send(m, key("c"))
+	for _, r := range "wip" {
+		send(m, key(string(r)))
+	}
+	sendRun(m, key("enter"))
+	if len(*ran) != 3 || repo.Git("log", "-1", "--format=%s", "main") != "wip" || repo.Git("rev-parse", "--abbrev-ref", "HEAD") != "feat" {
+		t.Fatalf("ran %q, main %q, msg %q", *ran, repo.Git("log", "-1", "--format=%s", "main"), m.findings.msg)
+	}
+
+	// esc cancels without touching anything.
+	m.openDetail(meta.ID)
+	send(m, key("ctrl+f"))
+	sendRun(m, key("a"))
+	send(m, key("esc"))
+	if m.findings.fix != nil || m.screen != screenFindings {
+		t.Fatal("esc must close the confirmation only")
+	}
+}
+
+func TestFindingsFixChecksBeforeTouchingAnything(t *testing.T) {
+	m, st := newTestModel(t)
+	m.s = i18n.For("en")
+	meta, repo := reviewWithFindings(t, st)
+	meta.Branch = "gone" // e.g. deleted since the review
+	if err := st.Save(meta); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo.Dir, "README.md"), []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ran := stubAgentRun(t)
+	send(m, tea.WindowSizeMsg{Width: 130, Height: 30})
+	m.openDetail(meta.ID)
+	send(m, key("ctrl+f"))
+	sendRun(m, key("a"))
+	sendRun(m, key("s"))
+	sendRun(m, key("enter"))
+	if len(*ran) != 0 || repo.Git("stash", "list") != "" {
+		t.Fatalf("stashed or ran although the branch is missing: %q", *ran)
+	}
+	if !strings.Contains(ansi.Strip(m.View()), "gone") {
+		t.Fatalf("no error shown:\n%s", ansi.Strip(m.View()))
+	}
+}
+
+func TestFindingsLateResultDoesNotSwapCards(t *testing.T) {
+	m, st := newTestModel(t)
+	m.s = i18n.For("en")
+	meta, _ := reviewWithFindings(t, st)
+	send(m, tea.WindowSizeMsg{Width: 130, Height: 30})
+	m.openDetail(meta.ID)
+	send(m, key("ctrl+f"), key("G"))
+	send(m, findingsMsg{id: meta.ID, items: []store.Finding{{Severity: "nit", Title: "only one"}}})
+	if len(m.findings.items) != 3 || m.findings.cursor != 2 {
+		t.Fatalf("cards swapped: %d items, cursor %d", len(m.findings.items), m.findings.cursor)
 	}
 }

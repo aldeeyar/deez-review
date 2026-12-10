@@ -169,6 +169,11 @@ func (m *Model) updateDetail(msg tea.Msg) tea.Cmd {
 		var cmd tea.Cmd
 		d.vp, cmd = d.vp.Update(msg)
 		return cmd
+	case "ctrl+f": // also while typing a question
+		if d.canAsk() {
+			return m.openFindings(d.id, false)
+		}
+		return nil
 	}
 
 	if d.focusInput && d.canAsk() {
@@ -191,8 +196,13 @@ func (m *Model) updateDetail(msg tea.Msg) tea.Cmd {
 		return cmd
 	}
 
-	if key.String() == "q" {
+	switch key.String() {
+	case "q":
 		return m.openList()
+	case "f":
+		if d.canAsk() {
+			return m.openFindings(d.id, false)
+		}
 	}
 	var cmd tea.Cmd
 	d.vp, cmd = d.vp.Update(msg)

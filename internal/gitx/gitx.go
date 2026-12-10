@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -193,4 +194,138 @@ func runCmd(env []string, timeout time.Duration, name string, args ...string) er
 		}
 	}
 	return err
+}
+
+// CurrentBranch is the branch checked out in dir ("" when detached).
+func CurrentBranch(dir string) (string, error) {
+	out, err := run(dir, cmdTimeout, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if err != nil {
+		if _, headErr := run(dir, cmdTimeout, "rev-parse", "--verify", "HEAD"); headErr == nil {
+			return "", nil // detached
+		}
+		return "", fmt.Errorf("%s: no checked-out commit", dir)
+	}
+	return out, nil
+}
+
+// Changed lists the uncommitted changes in dir, untracked files included,
+// as `git status --porcelain` lines.
+func Changed(dir string) ([]string, error) {
+	out, err := run(dir, cmdTimeout, "status", "--porcelain")
+	if err != nil {
+		return nil, gitErr("status", err)
+	}
+	if out == "" {
+		return nil, nil
+	}
+	return strings.Split(out, "\n"), nil
+}
+
+// Stash puts the uncommitted changes, untracked files included, into a
+// new stash entry.
+func Stash(dir, message string) error {
+	_, err := run(dir, fetchTimeout, "stash", "push", "--include-untracked", "-m", message)
+	return gitErr("stash", err)
+}
+
+// Switch checks out branch. A missing local branch is created at start
+// (e.g. origin/<branch>); an existing one is fast-forwarded to start when
+// it can be.
+func Switch(dir, branch, start string) error {
+	if exists(dir, "refs/heads/"+branch) {
+		if _, err := run(dir, fetchTimeout, "switch", "-q", branch); err != nil {
+			return gitErr("switch", err)
+		}
+		if start != "" {
+			_, _ = run(dir, fetchTimeout, "merge", "-q", "--ff-only", start) // best effort: local commits win
+		}
+		return nil
+	}
+	_, err := run(dir, fetchTimeout, "switch", "-q", "-c", branch, start)
+	return gitErr("switch", err)
+}
+
+// gitErr adds git's message to a failed command's error.
+func gitErr(what string, err error) error {
+	if err == nil {
+		return nil
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && len(exit.Stderr) > 0 {
+		return fmt.Errorf("git %s: %s", what, strings.TrimSpace(string(exit.Stderr)))
+	}
+	return fmt.Errorf("git %s: %w", what, err)
+}
+
+// ErrNotBranch means a name cannot be checked out as a branch.
+var ErrNotBranch = errors.New("not a branch")
+
+// SwitchCheck is what switching to a branch would do.
+type SwitchCheck struct {
+	// Diverged: the local branch and start both have commits the other
+	// lacks, so the local branch stays as it is.
+	Diverged bool
+}
+
+// CheckSwitch reports whether Switch(dir, branch, start) can work, before
+// anything in the folder is changed.
+func CheckSwitch(dir, branch, start string) (SwitchCheck, error) {
+	if _, err := run(dir, cmdTimeout, "check-ref-format", "--branch", branch); err != nil || strings.HasPrefix(branch, "-") {
+		return SwitchCheck{}, fmt.Errorf("%q: %w", branch, ErrNotBranch)
+	}
+	local := exists(dir, "refs/heads/"+branch)
+	hasStart := start != "" && exists(dir, start)
+	if !local && !hasStart {
+		return SwitchCheck{}, &BranchNotFoundError{Name: branch}
+	}
+	if local {
+		if other := worktreeOf(dir, branch); other != "" {
+			return SwitchCheck{}, fmt.Errorf("branch %s is checked out in another worktree: %s", branch, other)
+		}
+	}
+	var c SwitchCheck
+	if local && hasStart {
+		c.Diverged = !ancestor(dir, "refs/heads/"+branch, start) && !ancestor(dir, start, "refs/heads/"+branch)
+	}
+	return c, nil
+}
+
+// worktreeOf is another worktree of dir's repository with branch checked
+// out, or "".
+func worktreeOf(dir, branch string) string {
+	out, err := run(dir, cmdTimeout, "worktree", "list", "--porcelain")
+	if err != nil {
+		return ""
+	}
+	self, _ := Toplevel(dir)
+	path := ""
+	for _, line := range strings.Split(out, "\n") {
+		switch {
+		case strings.HasPrefix(line, "worktree "):
+			path = strings.TrimPrefix(line, "worktree ")
+		case line == "branch refs/heads/"+branch && !samePath(path, self):
+			return path
+		}
+	}
+	return ""
+}
+
+func samePath(a, b string) bool {
+	ra, errA := filepath.EvalSymlinks(a)
+	rb, errB := filepath.EvalSymlinks(b)
+	return errA == nil && errB == nil && ra == rb
+}
+
+func ancestor(dir, a, b string) bool {
+	_, err := run(dir, cmdTimeout, "merge-base", "--is-ancestor", a, b)
+	return err == nil
+}
+
+// CommitTrackedCmd commits the changes of tracked files (`git commit -a`);
+// untracked files stay as they are. It is a command so that hooks and
+// signing can use the terminal.
+func CommitTrackedCmd(dir, message string) *exec.Cmd {
+	cmd := exec.Command("git", "commit", "-q", "-a", "-m", message)
+	cmd.Dir = dir
+	return cmd
 }
